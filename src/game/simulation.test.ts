@@ -33,7 +33,7 @@ import {
   validateBiomePack,
 } from '../data/biomes';
 import { LEVEL_ORDER, getLevelSpec } from '../data/levels';
-import { CHARACTERS } from '../data/characters';
+import { CHARACTERS, DEFAULT_CHARACTER_ID } from '../data/characters';
 import { ENEMIES } from '../data/enemies';
 import {
   DUNGEON_BOSS_TEMPLATE,
@@ -309,15 +309,23 @@ test('3-hit combo against dummy logs distinct heavier hit 3 stats and tracks dis
 });
 
 test('PARRY, PERFECT_DODGE, and GUARD_BLOCK emit into F3 eventLog', () => {
+  const noCritRng = () => 0.99;
   const triggerSparrerImpact = (setupAction: (world: ReturnType<typeof createSimulationWorld>, tick: number) => SimInputFrame) => {
-    const w = createSimulationWorld(PHASE1_TEST_ROOM);
+    const w = createSimulationWorld(PHASE1_TEST_ROOM, DEFAULT_CHARACTER_ID, TRAINING_DUMMIES, noCritRng);
     const sparrer = w.dummies.find((d) => d.id === 'dummy_sparrer')!;
     w.player.x = sparrer.x;
     w.player.z = sparrer.z + 1.4;
     sparrer.aiState = 'telegraph';
     sparrer.aiTimer = 0.04;
     for (let t = 0; t < 6; t++) {
-      stepWorldSimulation(w, setupAction(w, t), PHASE1_TEST_ROOM, FIXED_DT, DEFAULT_COMBAT_TUNERS);
+      stepWorldSimulation(
+        w,
+        setupAction(w, t),
+        PHASE1_TEST_ROOM,
+        FIXED_DT,
+        DEFAULT_COMBAT_TUNERS,
+        noCritRng
+      );
     }
     return w;
   };
@@ -333,7 +341,12 @@ test('PARRY, PERFECT_DODGE, and GUARD_BLOCK emit into F3 eventLog', () => {
   assert.ok(dodgeWorld.eventLog.some((e) => e.type === 'PERFECT_DODGE'));
 
   // Guard pressed >120ms earlier -> falls back to GUARD_BLOCK
-  const guardWorld = createSimulationWorld(PHASE1_TEST_ROOM);
+  const guardWorld = createSimulationWorld(
+    PHASE1_TEST_ROOM,
+    DEFAULT_CHARACTER_ID,
+    TRAINING_DUMMIES,
+    noCritRng
+  );
   const sparrer = guardWorld.dummies.find((d) => d.id === 'dummy_sparrer')!;
   guardWorld.player.x = sparrer.x;
   guardWorld.player.z = sparrer.z + 1.4;
@@ -345,7 +358,8 @@ test('PARRY, PERFECT_DODGE, and GUARD_BLOCK emit into F3 eventLog', () => {
       idleInput({ guardJustPressed: t === 0, guardHeld: true }),
       PHASE1_TEST_ROOM,
       FIXED_DT,
-      DEFAULT_COMBAT_TUNERS
+      DEFAULT_COMBAT_TUNERS,
+      noCritRng
     );
   }
   assert.ok(guardWorld.eventLog.some((e) => e.type === 'GUARD_BLOCK'));
