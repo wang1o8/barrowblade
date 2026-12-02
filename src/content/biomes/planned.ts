@@ -1,0 +1,90 @@
+import { registerBiome, type BiomeDef } from '../registry';
+
+/**
+ * Planned Art-Bible biome palette stubs kept in registry order until full packs arrive.
+ */
+export const PLANNED_BIOME_STUBS: readonly BiomeDef[] = [
+  {
+    id: 'frozen_caverns',
+    name: 'Frozen Caverns',
+    status: 'stub',
+    bossId: 'glacier_wyrm',
+    rooms: [],
+    enemyPool: [],
+    elitePool: [],
+    hazards: [],
+    loreHazards: ['ice_floor', 'icicle_drops', 'freezing_water', 'blizzard_gusts'],
+    floor: { slippery: true },
+    palette: {
+      floorPrimary: '#7BA5BE',
+      floorSecondary: '#668FA8',
+      wallStone: '#B8D4E3',
+      trimWoodOrMetal: '#3E6B80',
+      earthOrMortar: '#48677A',
+      accent: '#7CF5B5',
+      shadowTint: '#1B2D47',
+      fogColor: '#243C57',
+      keyLightColor: '#EBF8FF',
+      keyLightIntensity: 1.5,
+      hemiSkyColor: '#AEE0F5',
+      hemiGroundColor: '#1B2D47',
+      hemiIntensity: 0.9,
+    },
+  },
+  {
+    id: 'sunken_temple',
+    name: 'Sunken Temple',
+    status: 'stub',
+    bossId: 'coral_leviathan',
+    rooms: [],
+    enemyPool: [],
+    elitePool: [],
+    hazards: [],
+    loreHazards: ['flooding_rooms', 'current_streams', 'tide_traps', 'pressure_plates'],
+    palette: {
+      floorPrimary: '#5A8D87',
+      floorSecondary: '#4C7A75',
+      wallStone: '#B59E72',
+      trimWoodOrMetal: '#8C744F',
+      earthOrMortar: '#385C5B',
+      accent: '#FF6B5E',
+      shadowTint: '#16313A',
+      fogColor: '#1F434C',
+      keyLightColor: '#DDFBF2',
+      keyLightIntensity: 1.48,
+      hemiSkyColor: '#7EC4BA',
+      hemiGroundColor: '#16313A',
+      hemiIntensity: 0.86,
+    },
+  },
+  {
+    id: 'mountain_peaks',
+    name: 'Mountain Peaks',
+    status: 'stub',
+    bossId: 'sky_monarch',
+    rooms: [],
+    enemyPool: [],
+    elitePool: [],
+    hazards: [],
+    loreHazards: ['wind_gusts', 'falling_rocks', 'narrow_ledges', 'lightning_strikes'],
+    palette: {
+      floorPrimary: '#788496',
+      floorSecondary: '#677385',
+      wallStone: '#B89E94',
+      trimWoodOrMetal: '#8C6249',
+      earthOrMortar: '#4F5969',
+      accent: '#3CE09B',
+      shadowTint: '#252F4A',
+      fogColor: '#3E4B69',
+      keyLightColor: '#FFD6B0',
+      keyLightIntensity: 1.62,
+      hemiSkyColor: '#F2B89B',
+      hemiGroundColor: '#252F4A',
+      hemiIntensity: 0.88,
+    },
+  },
+];
+
+for (const stub of PLANNED_BIOME_STUBS) {
+  registerBiome(stub);
+}
