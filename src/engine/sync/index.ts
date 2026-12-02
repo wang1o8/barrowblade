@@ -13,6 +13,7 @@ import {
   syncRoomPropsAndHazards,
 } from './hazardVisual';
 import { syncPlayerVisual } from './playerVisual';
+import { syncUnifiedTelegraphs } from './vfxSync';
 
 /** Rebuild room, lighting, dummies, and clear stale enemy/boss rigs after a room switch. */
 export function rebuildVisualsForCurrentWorld(ctx: EngineContext): void {
@@ -24,11 +25,10 @@ export function rebuildVisualsForCurrentWorld(ctx: EngineContext): void {
 }
 
 /** Sync all entity rigs, room props, hazards, telegraphs, projectiles, and overlays in exact render order. */
-export function syncAllEntityAndRoomVisuals(
+export function syncAllVisuals(
   ctx: EngineContext,
   alpha: number,
-  realDt: number,
-  syncTelegraphs: () => void
+  realDt: number
 ): void {
   syncPlayerVisual(ctx, alpha, realDt);
   syncDummyVisuals(ctx, alpha, realDt);
@@ -38,7 +38,7 @@ export function syncAllEntityAndRoomVisuals(
   syncBossVisual(ctx, biome, alpha, realDt);
 
   syncRoomPropsAndHazards(ctx);
-  syncTelegraphs();
+  syncUnifiedTelegraphs(ctx);
   syncLobbyVisuals(ctx);
 
   ctx.combatVfx.syncProjectiles(
