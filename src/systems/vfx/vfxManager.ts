@@ -19,26 +19,31 @@ import type { ParticlePool } from './particlePool';
 import {
   createDeathPoofRig,
   createFistComboRig,
-  createGuardHexRig,
-  createImpactRig,
   createPerfectDodgeRig,
   createRoomVfxRig,
   createWeaponVfxRig,
   updateDeathPoofRig,
   updateFistComboRig,
-  updateGuardHexRig,
-  updateImpactRig,
   updatePerfectDodgeRig,
   updateRoomVfxRig,
   updateWeaponVfxRig,
   type DeathPoofRig,
   type FistComboRig,
-  type GuardHexRig,
-  type ImpactRig,
   type PerfectDodgeRig,
   type RoomVfxRig,
   type WeaponVfxRig,
 } from './vfxRigs';
+import { getRig, type VfxRig } from '../../vfx/core';
+import {
+  impactVfxRig,
+  type ImpactRig,
+  type ImpactRigParams,
+} from '../../vfx/rigs/common/impact';
+import {
+  guardHexVfxRig,
+  type GuardHexRig,
+  type GuardHexRigParams,
+} from '../../vfx/rigs/common/guardHex';
 import {
   createBramAegisRig,
   createBramDashRig,
@@ -213,6 +218,26 @@ export class VfxManager {
   private camera: THREE.Camera | null = null;
   private readonly lastEvents: VfxEventLogEntry[] = [];
   private readonly activeSummaryScratch: string[] = [];
+  private readonly impactRigDef: VfxRig<ImpactRigParams, ImpactRig>;
+  private readonly guardHexRigDef: VfxRig<GuardHexRigParams, GuardHexRig>;
+  private readonly impactParamsScratch: ImpactRigParams = {
+    spec: VFX_EFFECTS.impact_light,
+    effectId: 'impact_light',
+    x: 0,
+    y: 0,
+    z: 0,
+    angle: 0,
+    scale: 1,
+    colorHex: 0xffe48f,
+  };
+  private readonly guardHexParamsScratch: GuardHexRigParams = {
+    spec: VFX_EFFECTS.guard_block,
+    x: 0,
+    y: 0,
+    z: 0,
+    angle: 0,
+    scale: 1,
+  };
 
   private simTimeSec = 0;
   private activeCount = 0;
@@ -271,15 +296,20 @@ export class VfxManager {
       });
     }
 
+    void impactVfxRig;
+    void guardHexVfxRig;
+    this.impactRigDef = getRig<ImpactRigParams, ImpactRig>('impact')!;
+    this.guardHexRigDef = getRig<GuardHexRigParams, GuardHexRig>('guardHex')!;
+
     const depthShared: DepthSharedUniforms | null = pipeline?.depthShared ?? null;
     for (let i = 0; i < MAX_PARRY_RIGS; i++) {
       this.parryRigs.push(this.createParryRig(scene, depthShared, atlas));
     }
     for (let i = 0; i < MAX_IMPACT_RIGS; i++) {
-      this.impactRigs.push(createImpactRig(scene));
+      this.impactRigs.push(this.impactRigDef.create(scene));
     }
     for (let i = 0; i < MAX_GUARD_RIGS; i++) {
-      this.guardRigs.push(createGuardHexRig(scene, depthShared, pipeline));
+      this.guardRigs.push(this.guardHexRigDef.create(scene, { depthShared, pipeline }));
     }
     for (let i = 0; i < MAX_DODGE_RIGS; i++) {
       this.dodgeRigs.push(createPerfectDodgeRig(scene));
@@ -548,9 +578,31 @@ export class VfxManager {
       spec.id === 'impact_heavy' ||
       spec.id === 'impact_crit'
     ) {
-      slot.impactRigIndex = this.claimRig(this.impactRigs, x, y, z, angle, scale);
+      const idx = this.claimRig(this.impactRigs, x, y, z, angle, scale);
+      slot.impactRigIndex = idx;
+      if (idx >= 0) {
+        this.impactParamsScratch.spec = spec;
+        this.impactParamsScratch.effectId = spec.id;
+        this.impactParamsScratch.x = x;
+        this.impactParamsScratch.y = y;
+        this.impactParamsScratch.z = z;
+        this.impactParamsScratch.angle = angle;
+        this.impactParamsScratch.scale = scale;
+        this.impactParamsScratch.colorHex = colorHex;
+        this.impactRigDef.play(this.impactRigs[idx], this.impactParamsScratch);
+      }
     } else if (spec.id === 'guard_block') {
-      slot.guardRigIndex = this.claimRig(this.guardRigs, x, y, z, angle, scale);
+      const idx = this.claimRig(this.guardRigs, x, y, z, angle, scale);
+      slot.guardRigIndex = idx;
+      if (idx >= 0) {
+        this.guardHexParamsScratch.spec = spec;
+        this.guardHexParamsScratch.x = x;
+        this.guardHexParamsScratch.y = y;
+        this.guardHexParamsScratch.z = z;
+        this.guardHexParamsScratch.angle = angle;
+        this.guardHexParamsScratch.scale = scale;
+        this.guardHexRigDef.play(this.guardRigs[idx], this.guardHexParamsScratch);
+      }
     } else if (spec.id === 'perfect_dodge') {
       slot.dodgeRigIndex = this.claimRig(this.dodgeRigs, x, y, z, angle, scale);
     } else if (
@@ -806,7 +858,7 @@ export class VfxManager {
         );
       }
 
-      const slotCalls = this.updateSlotVisuals(slot);
+      const slotCalls = this.updateSlotVisuals(slot, dtSec);
       const prio =
         slot.spec.budgetPriority ??
         (slot.spec.category === 'enemies' || slot.spec.category === 'boss'
@@ -833,7 +885,7 @@ export class VfxManager {
     this.budget.beginFrame(totalDrawCalls, frameMs, p0Calls, p1Calls, p2Calls, p3Calls);
   }
 
-  private updateSlotVisuals(slot: PooledVfxSlot): number {
+  private updateSlotVisuals(slot: PooledVfxSlot, dtSec = 0): number {
     const bIdx = slot.beatIndex;
     const bStart = slot.beatStartsMs[bIdx];
     const bDur = Math.max(1, slot.beatEndsMs[bIdx] - bStart);
@@ -845,18 +897,19 @@ export class VfxManager {
       return slot.spec.drawCalls;
     }
     if (slot.impactRigIndex >= 0) {
-      updateImpactRig(
+      this.impactRigDef.update(
         this.impactRigs[slot.impactRigIndex],
-        slot.effectId,
-        bIdx,
-        localT,
-        slot.colorHex,
-        slot.scale
+        slot.elapsedMs,
+        dtSec
       );
       return slot.spec.drawCalls;
     }
     if (slot.guardRigIndex >= 0) {
-      updateGuardHexRig(this.guardRigs[slot.guardRigIndex], bIdx, localT, slot.scale);
+      this.guardHexRigDef.update(
+        this.guardRigs[slot.guardRigIndex],
+        slot.elapsedMs,
+        dtSec
+      );
       return slot.spec.drawCalls;
     }
     if (slot.dodgeRigIndex >= 0) {
@@ -1025,7 +1078,7 @@ export class VfxManager {
       slot.beatIndex = bIdx;
       slot.currentBeat = VFX_BEAT_ORDER[bIdx];
 
-      this.updateSlotVisuals(slot);
+      this.updateSlotVisuals(slot, deltaMs / 1000);
     }
   }
 
@@ -1250,18 +1303,10 @@ export class VfxManager {
       rig.shardMat.dispose();
     }
     for (const rig of this.impactRigs) {
-      rig.shards.geometry.dispose();
-      rig.shardMat.dispose();
-      rig.core.geometry.dispose();
-      rig.coreMat.dispose();
-      rig.critStarMat.dispose();
+      this.impactRigDef.dispose(rig);
     }
     for (const rig of this.guardRigs) {
-      this.pipeline?.unregisterDepthHiddenObject(rig.hexMesh);
-      rig.hexMesh.geometry.dispose();
-      rig.hexMat.dispose();
-      rig.coreMesh.geometry.dispose();
-      rig.coreMat.dispose();
+      this.guardHexRigDef.dispose(rig, { pipeline: this.pipeline });
     }
     for (const rig of this.dodgeRigs) {
       rig.streakMesh.geometry.dispose();
