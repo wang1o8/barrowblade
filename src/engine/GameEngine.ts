@@ -118,6 +118,9 @@ import {
 const _vfxAnchorTmp = new THREE.Vector3();
 
 import type { EngineContext } from './context';
+import { findNearestPickup } from './context';
+import { emitDebugSnapshot } from './views/debugSnapshot';
+import { emitHudSnapshot } from './views/hudSnapshot';
 import {
   type BossHudView,
   type DebugSnapshot,
@@ -1067,20 +1070,6 @@ export class GameEngine {
     this.syncAllVisuals(1, 0.016);
   }
 
-  private findNearestPickup(): { id: string; weaponId: string } | null {
-    const p = this.ctx.world.player;
-    let best: { id: string; weaponId: string } | null = null;
-    let bestDist = 2.0;
-    for (const pk of this.ctx.world.weaponPickups) {
-      const d = Math.hypot(pk.x - p.x, pk.z - p.z);
-      if (d <= bestDist) {
-        bestDist = d;
-        best = pk;
-      }
-    }
-    return best;
-  }
-
   private syncAllVisuals(alpha: number, realDt: number): void {
     if (this.ctx.mode === 'char_select') {
       this.ctx.playerVisual.updatePreview(
@@ -1161,7 +1150,7 @@ export class GameEngine {
       this.ctx.bossVisual = null;
     }
 
-    const nearest = this.findNearestPickup();
+    const nearest = findNearestPickup(this.ctx);
     this.ctx.roomVisual.syncWeaponPickups(this.ctx.world.weaponPickups, nearest ? nearest.id : null);
     this.ctx.roomVisual.syncPendingSpawns(this.ctx.world.pendingSpawns, this.ctx.time.elapsedReal);
     this.ctx.roomVisual.syncPickups(this.ctx.world.pickups, this.ctx.time.elapsedReal);
@@ -1278,7 +1267,7 @@ export class GameEngine {
     }
 
     const player = this.ctx.world.player;
-    const prevNearest = this.findNearestPickup()?.id ?? null;
+    const prevNearest = findNearestPickup(this.ctx)?.id ?? null;
 
     // Handle 300ms chunky wipe transition
     if (this.ctx.wipePhase !== 'none') {
@@ -2002,9 +1991,9 @@ export class GameEngine {
     }
 
     // Room special interactions (Lobby hero switch, Treasure Chest, Heal Spring, Shop)
-    if (this.ctx.mode === 'lobby' && inputSnap.interactJustPressed && !this.findNearestPickup()) {
+    if (this.ctx.mode === 'lobby' && inputSnap.interactJustPressed && !findNearestPickup(this.ctx)) {
       this.handleLobbyInteract();
-    } else if (!this.ctx.inSandboxRoom && this.ctx.mode === 'playing' && inputSnap.interactJustPressed && !this.findNearestPickup()) {
+    } else if (!this.ctx.inSandboxRoom && this.ctx.mode === 'playing' && inputSnap.interactJustPressed && !findNearestPickup(this.ctx)) {
       this.handleRoomSpecialInteract();
     }
 
@@ -2022,7 +2011,7 @@ export class GameEngine {
       this.checkDoorwayOrPortalTrigger();
     }
 
-    const curNearest = this.findNearestPickup()?.id ?? null;
+    const curNearest = findNearestPickup(this.ctx)?.id ?? null;
     const activeWid = getActiveWeaponId(player);
     const activeWepDef = WEAPONS[activeWid] ?? WEAPONS.bare_hands;
 
@@ -2276,38 +2265,6 @@ export class GameEngine {
     }
   }
 
-  private buildLobbyLabels(): LobbyLabelView[] {
-    if (this.ctx.mode !== 'lobby') return [];
-    const out: LobbyLabelView[] = [];
-    const proj = new THREE.Vector3();
-    for (const slot of LOBBY_HERO_SLOTS) {
-      if (slot.id === this.ctx.world.player.characterId) continue;
-      proj.set(slot.x, 2.0, slot.z).project(this.ctx.cameraRig.camera);
-      if (proj.z >= -1 && proj.z <= 1) {
-        const isUnlocked = slot.unlocked || this.ctx.toggles.unlockAllHeroes;
-        out.push({
-          id: slot.id,
-          text: isUnlocked ? `${slot.name} (${slot.title})` : '?',
-          screenX: (proj.x * 0.5 + 0.5) * this.ctx.viewW,
-          screenY: (-proj.y * 0.5 + 0.5) * this.ctx.viewH,
-          unlocked: isUnlocked,
-        });
-      }
-    }
-    proj.set(0, 2.3, -this.ctx.currentRoom.halfDepth + 0.9).project(this.ctx.cameraRig.camera);
-    if (proj.z >= -1 && proj.z <= 1) {
-      out.push({
-        id: 'lobby_start_portal',
-        text: 'Start Run',
-        screenX: (proj.x * 0.5 + 0.5) * this.ctx.viewW,
-        screenY: (-proj.y * 0.5 + 0.5) * this.ctx.viewH,
-        unlocked: true,
-        isPortal: true,
-      });
-    }
-    return out;
-  }
-
   private handleRoomSpecialInteract(): void {
     const p = this.ctx.world.player;
     const node = getCurrentRunRoomNode(this.ctx.run);
@@ -2397,225 +2354,8 @@ export class GameEngine {
     }
   }
 
-  private getInteractPrompt(): string | null {
-    if (this.ctx.bossGateWarningTimer > 0) {
-      return 'Boss gate locked — reveal the Boss Room on your minimap first!';
-    }
-    const p = this.ctx.world.player;
-    if (this.ctx.mode === 'lobby') {
-      for (const slot of LOBBY_HERO_SLOTS) {
-        if (slot.id === p.characterId) continue;
-        if (Math.hypot(p.x - slot.x, p.z - slot.z) <= 2.2) {
-          const isUnlocked = slot.unlocked || this.ctx.toggles.unlockAllHeroes;
-          return isUnlocked
-            ? `R · Switch to ${slot.name} (${slot.title})`
-            : 'Locked Hero';
-        }
-      }
-      return null;
-    }
-    if (this.ctx.inSandboxRoom) return null;
-    const node = getCurrentRunRoomNode(this.ctx.run);
-    const rt = this.ctx.currentRoom.roomType;
-    if (rt === 'treasure' && !node.chestOpened && Math.hypot(p.x, p.z + 0.5) <= 2.6) {
-      return 'R · Open Treasure Chest';
-    }
-    const healZ = rt === 'hub' ? -4.5 : -0.5;
-    if ((rt === 'heal' || rt === 'hub') && !node.healUsed && Math.hypot(p.x, p.z - healZ) <= 2.6) {
-      return 'R · Drink from Healing Spring';
-    }
-    const shopX = rt === 'hub' ? -5.5 : 0;
-    const shopZ = rt === 'hub' ? -1.5 : -1.8;
-    if ((rt === 'shop' || rt === 'hub') && Math.hypot(p.x - shopX, p.z - shopZ) <= 2.8) {
-      return 'R · Browse Peddler Shop';
-    }
-    return null;
-  }
-
-  private getShopItems(): { index: number; name: string; cost: number; desc: string; bought: boolean }[] {
-    if (this.ctx.inSandboxRoom) return [];
-    const node = getCurrentRunRoomNode(this.ctx.run);
-    const bought = node.shopPurchasedIndices;
-    return [
-      { index: 0, name: 'Heart Vessel', cost: 20, desc: '+1 Max Hp & +1 Hp', bought: bought.includes(0) },
-      { index: 1, name: 'Iron Plate', cost: 12, desc: '+1 Armor', bought: bought.includes(1) },
-      { index: 2, name: 'Mystery Armament', cost: 25, desc: 'Drops a random weapon', bought: bought.includes(2) },
-    ];
-  }
-
-  private buildBossHudView(): BossHudView | null {
-    const b = this.ctx.world.boss;
-    if (!b || b.state === 'dead') return null;
-    const def = BOSSES[b.defId] ?? BOSSES.bramble_warden;
-    const atk = b.activeAttackId ? def.attacks[b.activeAttackId] : null;
-    return {
-      name: b.name,
-      title: b.title,
-      hp: Math.round(b.hp),
-      maxHp: b.maxHp,
-      phase: b.phase,
-      posture: Math.round(b.posture),
-      maxPosture: b.maxPosture,
-      state: b.state,
-      beat: b.beat,
-      activeAttackName: atk ? atk.name : null,
-      fightTimeSec: Number(b.fightTimeSec.toFixed(1)),
-      totalDamageTaken: b.totalDamageTaken,
-      damageBySource: { ...b.damageBySource },
-      bossHitLog: b.bossHitLog.map((h) => ({ ...h })),
-    };
-  }
-
-  private buildRunHudInfo(): RunHudInfo | null {
-    if (this.ctx.inSandboxRoom) return null;
-    const dungeon = getActiveDungeon(this.ctx.run);
-    const rooms = dungeon.roomOrder.map((id) => {
-      const r = dungeon.rooms[id];
-      return {
-        id: r.id,
-        gx: r.gx,
-        gz: r.gz,
-        roomType: r.roomType,
-        visited: r.visited,
-        revealed: r.revealed,
-        cleared: r.cleared,
-        doors: { ...r.doors },
-        secretDoors: { ...r.secretDoors },
-      };
-    });
-    const roomsVisited = rooms.filter((r) => r.visited).length;
-    return {
-      seed: this.ctx.run.seedStr,
-      levelIndex: this.ctx.run.levelIndex,
-      biomeName: BIOMES[this.ctx.run.biomeId].name,
-      dungeonIndex: this.ctx.run.currentDungeonIndex,
-      inHub: this.ctx.run.inHub,
-      currentRoomId: this.ctx.run.currentRoomId,
-      roomsVisited,
-      totalRooms: rooms.length,
-      rooms,
-      bossGateLocked: isDungeonBossGateLocked(this.ctx.run),
-    };
-  }
-
   private emitHudSnapshot(): void {
-    const player = this.ctx.world.player;
-    const activeWepId = getActiveWeaponId(player);
-    const weapon = WEAPONS[activeWepId] ?? WEAPONS.bare_hands;
-    const step = weapon.comboSteps[player.comboStep] ?? weapon.comboSteps[0];
-    const biome = BIOMES[this.ctx.currentRoom.biomeId];
-    const charDef = CHARACTERS[player.characterId] ?? CHARACTERS[DEFAULT_CHARACTER_ID];
-    const nearest = this.findNearestPickup();
-    const aliveEnemies = this.ctx.world.enemies.filter((e) => e.aiState !== 'dead').length;
-
-    this.ctx.callbacks.onHudChange({
-      mode: this.ctx.mode,
-      characterId: charDef.id,
-      characterName: charDef.name,
-      hp: Math.round(player.hp),
-      maxHp: player.maxHp,
-      armor: Math.round(player.armor),
-      maxArmor: player.maxArmor,
-      armorRegenActive: player.armorRegenActive,
-      armorBreakFlash: player.armorBreakFlashTimer > 0,
-      energy: Math.round(player.energy),
-      maxEnergy: player.maxEnergy,
-      weaponId: weapon.id,
-      weaponName: weapon.name,
-      weaponSlots: [player.weaponSlots[0], player.weaponSlots[1]],
-      activeSlotIndex: player.activeSlotIndex,
-      comboStep: player.comboStep,
-      comboStepName: step.name,
-      attackPhase: player.attackPhase,
-      guardActive: player.guardHeld,
-      parryActive: player.parryWindowTimer > 0,
-      counterBuffSec: Number(player.counterBuffTimer.toFixed(1)),
-      spellflowSec: Number(player.spellflowTimer.toFixed(1)),
-      dashName: charDef.dash.name,
-      dashReady: player.dashCooldownTimer <= 0,
-      dashCooldown: Number(player.dashCooldownTimer.toFixed(1)),
-      skillQName: charDef.skillQ.name,
-      skillQCooldown: Number(player.skillQCooldown.toFixed(1)),
-      skillQMaxCooldown: charDef.skillQ.cooldownSec,
-      skillEName: charDef.skillE.name,
-      skillECooldown: Number(player.skillECooldown.toFixed(1)),
-      skillEMaxCooldown: charDef.skillE.cooldownSec,
-      nearbyPickupWeaponName: nearest ? WEAPONS[nearest.weaponId]?.name ?? null : null,
-      pendingWeaponCompare: player.pendingWeaponPickup
-        ? {
-            pickupId: player.pendingWeaponPickup.pickupId,
-            activeWeaponId: activeWepId,
-            newWeaponId: player.pendingWeaponPickup.weaponId,
-          }
-        : null,
-      currentDps: Math.round(this.ctx.world.currentDps),
-      peakDps: Math.round(this.ctx.world.peakDps),
-      lastHitDamage: this.ctx.world.lastHitDamage,
-      muted: this.ctx.sfx.isMuted(),
-      coins: player.coins,
-      roomId: this.ctx.currentRoom.id,
-      roomName: this.ctx.currentRoom.name,
-      biomeName: biome.name,
-      isCombatRoom: Boolean(this.ctx.currentRoom.isCombatRoom),
-      encounterStatus: this.ctx.world.encounter.status,
-      waveNumber: this.ctx.world.encounter.currentWaveIndex + 1,
-      totalWaves: this.ctx.world.encounter.totalWaves,
-      enemiesRemaining: aliveEnemies + this.ctx.world.pendingSpawns.length,
-      clearBannerSec: Number(this.ctx.world.encounter.clearBannerTimer.toFixed(1)),
-      wipePhase: this.ctx.wipePhase,
-      fullMapOpen: this.ctx.fullMapOpen,
-      interactPrompt: this.getInteractPrompt(),
-      shopModalOpen: this.ctx.shopModalOpen,
-      shopItems: this.getShopItems(),
-      boss: this.buildBossHudView(),
-      levelCompleteOpen: this.ctx.levelCompleteOpen,
-      levelNumber: this.ctx.run.levelIndex,
-      totalLevels: LEVEL_ORDER.length,
-      levelBossName: BOSSES[this.ctx.run.bossId]?.name ?? 'Boss',
-      levelStats: {
-        timeSec: Number(this.ctx.world.simTimeSec.toFixed(1)),
-        kills: this.ctx.world.runKills,
-        damageTaken: this.ctx.world.runDamageTaken,
-        parries: this.ctx.world.runParries,
-      },
-      hasSave: this.ctx.hasSave,
-      settings: {
-        muted: this.ctx.sfx.isMuted(),
-        shakeEnabled: this.ctx.tuners.shakeEnabled,
-        showDamageNumbers: this.ctx.showDamageNumbers,
-      },
-      lobbyLabels: this.buildLobbyLabels(),
-      lobbyHeroCard: this.ctx.lobbyHeroCard,
-      run: this.ctx.inSandboxRoom || this.ctx.mode === 'lobby' || this.ctx.mode === 'title' ? null : this.buildRunHudInfo(),
-      vfxLab: this.ctx.mode === 'vfxlab' ? this.buildVfxLabSnapshot() : null,
-    });
-  }
-
-  private buildVfxLabSnapshot(): VfxLabSnapshot {
-    const spec = VFX_EFFECTS[this.ctx.vfxLabSelectedId] ?? VFX_EFFECTS.parry;
-    const active = this.ctx.vfxManager.getActiveSlotInfo(0);
-    const budget = this.ctx.vfxManager.getBudgetState();
-    return {
-      selectedEffectId: this.ctx.vfxLabSelectedId,
-      playing: this.ctx.vfxLabPlaying,
-      loop: this.ctx.vfxLabLoop,
-      speed: this.ctx.vfxLabSpeed,
-      elapsedMs: active ? active.elapsedMs : 0,
-      totalMs: active ? active.totalMs : getVfxTotalDurationMs(spec),
-      currentBeat: active ? active.currentBeat : 'buildup',
-      bloomEnabled: this.ctx.vfxPipeline.bloomSettings.enabled,
-      bloomSupported: this.ctx.vfxPipeline.bloomSupported,
-      depthSoftEnabled: this.ctx.vfxPipeline.depthSoftEnabled,
-      depthSupported: this.ctx.vfxPipeline.depthSupported,
-      tier: budget.tier,
-      vfxDrawCalls: this.ctx.vfxManager.getActiveDrawCalls(),
-      vfxDrawCallBudget: budget.drawCallBudget,
-      particleCount: this.ctx.particles.getActiveCount(),
-      downgradeStage: budget.downgradeStage,
-      frameMs: this.ctx.smoothedFrameMs || 16.6,
-      telegraphScrub: this.ctx.vfxLabTelegraphScrub,
-      telegraphShape: this.ctx.vfxLabTelegraphShape,
-    };
+    emitHudSnapshot(this.ctx);
   }
 
   public vfxLabSetTelegraphScrub(progress: number, shape?: 'circle' | 'line' | 'cone'): void {
@@ -2757,122 +2497,7 @@ export class GameEngine {
   }
 
   private emitDebugSnapshot(): void {
-    const info = this.ctx.renderer.info;
-    const player = this.ctx.world.player;
-    const charDef = CHARACTERS[player.characterId] ?? CHARACTERS[DEFAULT_CHARACTER_ID];
-    const weaponDpsCopy: Record<string, { dps: number; totalDamage: number }> = {};
-    for (const [wid, bucket] of Object.entries(this.ctx.world.weaponDps)) {
-      weaponDpsCopy[wid] = { dps: Math.round(bucket.dps), totalDamage: bucket.totalDamage };
-    }
-
-    this.ctx.callbacks.onDebugChange({
-      fps: this.ctx.smoothedFps,
-      frameMs: this.ctx.smoothedFrameMs,
-      drawCalls: info.render.calls,
-      triangles: info.render.triangles,
-      entityCount:
-        1 +
-        this.ctx.world.dummies.length +
-        this.ctx.world.enemies.length +
-        this.ctx.currentRoom.obstacles.length +
-        this.ctx.world.weaponPickups.length +
-        this.ctx.world.projectiles.length,
-      poolActive: this.ctx.particles.getActiveCount() + this.ctx.combatVfx.getActiveCount(),
-      poolCapacity: this.ctx.particles.capacity + 58,
-      isSoftwareGl: this.ctx.isSoftwareGl,
-      characterId: charDef.id,
-      characterName: charDef.name,
-      playerX: Number(player.x.toFixed(2)),
-      playerZ: Number(player.z.toFixed(2)),
-      playerVx: Number(player.vx.toFixed(2)),
-      playerVz: Number(player.vz.toFixed(2)),
-      playerState: player.state,
-      hp: player.hp,
-      maxHp: player.maxHp,
-      armor: player.armor,
-      maxArmor: player.maxArmor,
-      armorRegenActive: player.armorRegenActive,
-      energy: Math.round(player.energy),
-      maxEnergy: player.maxEnergy,
-      iFrameTimer: Number(Math.max(player.iFrameTimer, player.dashIFrameRemaining).toFixed(2)),
-      dashIFrameMs: Math.round(player.dashIFrameRemaining * 1000),
-      dashDirMode: player.dashDirMode,
-      dashDirX: Number(player.dashDirX.toFixed(2)),
-      dashDirZ: Number(player.dashDirZ.toFixed(2)),
-      backstepRayBlocked: player.backstepRayBlocked,
-      dashCooldown: Number(player.dashCooldownTimer.toFixed(2)),
-      skillQCooldown: Number(player.skillQCooldown.toFixed(2)),
-      skillECooldown: Number(player.skillECooldown.toFixed(2)),
-      parryWindowRemainingMs: Math.round(player.parryWindowTimer * 1000),
-      guardHeld: player.guardHeld,
-      counterBuffSec: Number(player.counterBuffTimer.toFixed(1)),
-      weaponId: getActiveWeaponId(player),
-      weaponSlots: [player.weaponSlots[0], player.weaponSlots[1]],
-      activeSlotIndex: player.activeSlotIndex,
-      comboStep: player.comboStep,
-      attackPhase: player.attackPhase,
-      totalAttacks: player.totalAttacks,
-      seed: this.ctx.seedStr,
-      timeScale: Number(getEffectiveTimeScale(this.ctx.time).toFixed(2)),
-      hitstopRemainingMs: Math.round(player.hitstopTimer * 1000),
-      shakeTrauma: Number(this.ctx.shake.trauma.toFixed(2)),
-      sparrerState:
-        this.ctx.world.dummies.find((d) => d.attacksWithTelegraph)?.aiState ?? 'idle',
-      sparrerTimerSec: Number(
-        (this.ctx.world.dummies.find((d) => d.attacksWithTelegraph)?.aiTimer ?? 0).toFixed(2)
-      ),
-      hitLog: this.ctx.world.hitLog.map((e) => ({ ...e })),
-      eventLog: this.ctx.world.eventLog.map((e) => ({ ...e })),
-      weaponDps: weaponDpsCopy,
-      roomId: this.ctx.currentRoom.id,
-      simTimeSec: Number(this.ctx.world.simTimeSec.toFixed(2)),
-      encounterStatus: this.ctx.world.encounter.status,
-      waveNumber: this.ctx.world.encounter.currentWaveIndex + 1,
-      totalWaves: this.ctx.world.encounter.totalWaves,
-      activeTokenHolders: Array.from(this.ctx.world.attackTokens),
-      maxAttackTokens: this.ctx.world.maxAttackTokens,
-      enemyCount: this.ctx.world.enemies.filter((e) => e.aiState !== 'dead').length,
-      hazardCount: this.ctx.world.hazards.length,
-      destructibleRemaining: this.ctx.world.destructibles.filter((d) => !d.broken).length,
-      inBogSlow: player.inBogSlow,
-      boss: this.buildBossHudView(),
-      run: this.buildRunHudInfo(),
-      tuners: { ...this.ctx.tuners },
-      toggles: { ...this.ctx.toggles },
-      bloom: {
-        ...this.ctx.vfxPipeline.bloomSettings,
-        bloomSupported: this.ctx.vfxPipeline.bloomSupported,
-        depthSupported: this.ctx.vfxPipeline.depthSupported,
-        depthSoftEnabled: this.ctx.vfxPipeline.depthSoftEnabled,
-      },
-      vfx: {
-        budget: this.ctx.vfxManager.getBudgetState(),
-        activeEffects: this.ctx.vfxManager.getActiveEffectsSummary().slice(),
-        particleCount: this.ctx.particles.getActiveCount(),
-        lastEvents: this.ctx.vfxManager.getLast10Events().slice(),
-        hotPathAllocations: this.ctx.vfxManager.getHotPathAllocations(),
-        legacyVfxCallsThisFrame: this.ctx.legacyVfxCallsThisFrame,
-        rendererString: this.ctx.vfxPipeline.rendererString,
-        perfOptions: { ...this.ctx.vfxPipeline.perfOptions },
-        telegraphCount: this.ctx.vfxManager.telegraphPass.getActiveTelegraphCount(),
-        telegraphDrawCalls: this.ctx.vfxManager.telegraphPass.getTelegraphDrawCalls(),
-        parryCueLog: this.ctx.vfxManager.getParryCueLog().slice(),
-      },
-      crypt: {
-        hazardsEnabled: this.ctx.hazardsEnabledDebug,
-        safeCollapsePath: validateSafePathBetweenDoors(
-          this.ctx.currentRoom,
-          new Set(
-            this.ctx.world.hazards
-              .filter((h) => h.kind === 'collapsing_tile' && h.phase === 'active')
-              .map((h) => h.id)
-          )
-        ),
-        bossOrbitersAlive: this.ctx.world.boss ? this.ctx.world.boss.orbiters.filter((o) => o.hp > 0).length : 0,
-        bossOrbitersTotal: this.ctx.world.boss ? this.ctx.world.boss.orbiters.length : 0,
-        activeHazards: this.ctx.world.hazards.length,
-      },
-    });
+    emitDebugSnapshot(this.ctx);
   }
 
   public debugBreakBossOrbiters(): void {
