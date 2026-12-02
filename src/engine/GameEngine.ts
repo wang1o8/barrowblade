@@ -118,6 +118,15 @@ import {
 import type { EngineContext } from './context';
 import { findNearestPickup } from './context';
 import {
+  closeCharacterSelect,
+  enterLobby,
+  handleLobbyInteract,
+  openCharacterSelect,
+  returnToTitle,
+  selectCharacter,
+  swapCharacterLive,
+} from './modes/lobby';
+import {
   rebuildVisualsForCurrentWorld,
   syncAllVisuals,
 } from './sync';
@@ -396,28 +405,19 @@ export class GameEngine {
   }
 
   public openCharacterSelect(): void {
-    this.setMode('char_select');
+    openCharacterSelect(this.ctx);
   }
 
   public closeCharacterSelect(): void {
-    this.setMode('title');
+    closeCharacterSelect(this.ctx);
   }
 
   public selectCharacter(characterId: string): void {
-    if (!CHARACTERS[characterId]) return;
-    this.ctx.selectedCharacterId = characterId;
-    swapPlayerCharacter(this.ctx.world, characterId);
-    this.emitHudSnapshot();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    selectCharacter(this.ctx, characterId);
   }
 
   public swapCharacterLive(): void {
-    const idx = CHARACTER_ORDER.indexOf(this.ctx.world.player.characterId);
-    const nextId = CHARACTER_ORDER[(idx + 1) % CHARACTER_ORDER.length];
-    this.ctx.selectedCharacterId = nextId;
-    swapPlayerCharacter(this.ctx.world, nextId);
-    this.emitHudSnapshot();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    swapCharacterLive(this.ctx);
   }
 
   public resolvePendingWeaponCompare(replaceActiveSlot: boolean): void {
@@ -459,19 +459,7 @@ export class GameEngine {
   }
 
   public enterLobby(): void {
-    this.ctx.sfx.unlock();
-    this.ctx.inSandboxRoom = false;
-    this.ctx.fullMapOpen = false;
-    this.ctx.shopModalOpen = false;
-    this.ctx.levelCompleteOpen = false;
-    this.ctx.lobbyHeroCard = null;
-    this.ctx.lobbyHeroCardTimer = 0;
-    this.ctx.currentRoom = LOBBY_HUB_ROOM;
-    this.ctx.world = createSimulationWorld(LOBBY_HUB_ROOM, this.ctx.selectedCharacterId);
-    this.rebuildVisualsForCurrentWorld();
-    this.ctx.lastAimAngle = this.ctx.world.player.facingAngle;
-    this.ctx.cameraRig.snapToPlayer(this.ctx.world.player.x, this.ctx.world.player.z);
-    this.setMode('lobby');
+    enterLobby(this.ctx);
   }
 
   public startRunFromLobby(): void {
@@ -850,13 +838,7 @@ export class GameEngine {
   }
 
   public returnToTitle(): void {
-    this.ctx.inSandboxRoom = false;
-    this.ctx.fullMapOpen = false;
-    this.ctx.levelCompleteOpen = false;
-    this.ctx.currentRoom = LOBBY_HUB_ROOM;
-    this.ctx.world = createSimulationWorld(LOBBY_HUB_ROOM, this.ctx.selectedCharacterId);
-    this.rebuildVisualsForCurrentWorld();
-    this.setMode('title');
+    returnToTitle(this.ctx);
   }
 
   public toggleMute(): void {
@@ -1104,7 +1086,7 @@ export class GameEngine {
 
     // Room special interactions (Lobby hero switch, Treasure Chest, Heal Spring, Shop)
     if (this.ctx.mode === 'lobby' && inputSnap.interactJustPressed && !findNearestPickup(this.ctx)) {
-      this.handleLobbyInteract();
+      handleLobbyInteract(this.ctx);
     } else if (!this.ctx.inSandboxRoom && this.ctx.mode === 'playing' && inputSnap.interactJustPressed && !findNearestPickup(this.ctx)) {
       this.handleRoomSpecialInteract();
     }
@@ -1236,57 +1218,6 @@ export class GameEngine {
           });
           return;
         }
-      }
-    }
-  }
-
-  private handleLobbyInteract(): void {
-    const p = this.ctx.world.player;
-    for (const slot of LOBBY_HERO_SLOTS) {
-      if (slot.id === p.characterId) continue;
-      if (Math.hypot(p.x - slot.x, p.z - slot.z) <= 2.2) {
-        const isUnlocked = slot.unlocked || this.ctx.toggles.unlockAllHeroes;
-        if (!isUnlocked) {
-          this.ctx.combatVfx.spawnDamageNumber({
-            x: slot.x,
-            y: 1.9,
-            z: slot.z,
-            text: 'Locked Hero',
-            color: '#C8BEAA',
-            scale: 1.0,
-          });
-          return;
-        }
-        const targetCharId = CHARACTERS[slot.id] ? slot.id : DEFAULT_CHARACTER_ID;
-        this.ctx.selectedCharacterId = targetCharId;
-        swapPlayerCharacter(this.ctx.world, targetCharId);
-        const cdef = CHARACTERS[targetCharId];
-        this.ctx.sfx.playWeaponSwap();
-        this.ctx.vfxManager.trigger(
-          EVENT_TO_VFX.room.pickup,
-          p.x,
-          0.5,
-          p.z,
-          0,
-          0x4ce8ff,
-          1.15,
-          false,
-          'LOBBY_HERO_SWAP'
-        );
-        this.ctx.lobbyHeroCard = {
-          id: cdef.id,
-          name: cdef.name,
-          title: cdef.title,
-          dashName: cdef.dash.name,
-          skillQName: cdef.skillQ.name,
-          skillEName: cdef.skillE.name,
-          passiveName: cdef.passiveName,
-          passiveSummary: cdef.passiveSummary,
-        };
-        this.ctx.lobbyHeroCardTimer = 4.5;
-        this.emitHudSnapshot();
-        if (this.ctx.debugOpen) this.emitDebugSnapshot();
-        return;
       }
     }
   }

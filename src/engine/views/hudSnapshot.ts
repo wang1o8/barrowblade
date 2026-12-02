@@ -14,6 +14,7 @@ import {
 import type { RunHudInfo } from '../../ui/Minimap';
 import type { VfxLabSnapshot } from '../../ui/VfxLabOverlay';
 import { findNearestPickup, type EngineContext } from '../context';
+import { getLobbyInteractPrompt } from '../modes/lobby';
 import type { BossHudView, LobbyLabelView } from '../types';
 
 export function buildLobbyLabels(ctx: EngineContext): LobbyLabelView[] {
@@ -54,16 +55,7 @@ export function getInteractPrompt(ctx: EngineContext): string | null {
   }
   const p = ctx.world.player;
   if (ctx.mode === 'lobby') {
-    for (const slot of LOBBY_HERO_SLOTS) {
-      if (slot.id === p.characterId) continue;
-      if (Math.hypot(p.x - slot.x, p.z - slot.z) <= 2.2) {
-        const isUnlocked = slot.unlocked || ctx.toggles.unlockAllHeroes;
-        return isUnlocked
-          ? `R · Switch to ${slot.name} (${slot.title})`
-          : 'Locked Hero';
-      }
-    }
-    return null;
+    return getLobbyInteractPrompt(ctx);
   }
   if (ctx.inSandboxRoom) return null;
   const node = getCurrentRunRoomNode(ctx.run);
