@@ -115,10 +115,13 @@ import {
   type SimulationWorld,
 } from '../game/simulation';
 
-const _vfxAnchorTmp = new THREE.Vector3();
-
 import type { EngineContext } from './context';
 import { findNearestPickup } from './context';
+import {
+  rebuildVisualsForCurrentWorld,
+  syncAllEntityAndRoomVisuals,
+} from './sync';
+import { syncPlayerCombatVfx } from './sync/playerVisual';
 import { emitDebugSnapshot } from './views/debugSnapshot';
 import { emitHudSnapshot } from './views/hudSnapshot';
 import {
@@ -988,50 +991,7 @@ export class GameEngine {
   }
 
   private rebuildVisualsForCurrentWorld(): void {
-    const biome = BIOMES[this.ctx.currentRoom.biomeId];
-    const p = biome.palette;
-    if (this.ctx.scene.background instanceof THREE.Color) {
-      this.ctx.scene.background.set(p.fogColor);
-    }
-    if (this.ctx.scene.fog instanceof THREE.Fog) {
-      this.ctx.scene.fog.color.set(p.fogColor);
-    }
-    this.ctx.lighting.hemiLight.color.set(p.hemiSkyColor);
-    this.ctx.lighting.hemiLight.groundColor.set(p.hemiGroundColor);
-    this.ctx.lighting.hemiLight.intensity = p.hemiIntensity;
-    this.ctx.lighting.keyLight.color.set(p.keyLightColor);
-    this.ctx.lighting.keyLight.intensity = p.keyLightIntensity;
-
-    const maxAniso = this.ctx.renderer.capabilities.getMaxAnisotropy();
-
-    this.ctx.scene.remove(this.ctx.roomVisual.group);
-    this.ctx.roomVisual.dispose();
-    this.ctx.roomVisual = buildRoomScene(this.ctx.currentRoom, biome, this.ctx.seedNum, maxAniso);
-    this.ctx.roomVisual.setGatesLocked(this.ctx.world.encounter.locked);
-    this.ctx.scene.add(this.ctx.roomVisual.group);
-
-    for (const d of this.ctx.dummyVisuals) {
-      this.ctx.scene.remove(d.root);
-      d.dispose();
-    }
-    this.ctx.dummyVisuals.length = 0;
-    for (const dSim of this.ctx.world.dummies) {
-      const rig = createDummyVisualRig(dSim, biome);
-      this.ctx.dummyVisuals.push(rig);
-      this.ctx.scene.add(rig.root);
-    }
-
-    for (const rig of this.ctx.enemyVisuals.values()) {
-      this.ctx.scene.remove(rig.root);
-      rig.dispose();
-    }
-    this.ctx.enemyVisuals.clear();
-
-    if (this.ctx.bossVisual) {
-      this.ctx.scene.remove(this.ctx.bossVisual.root);
-      this.ctx.bossVisual.dispose();
-      this.ctx.bossVisual = null;
-    }
+    rebuildVisualsForCurrentWorld(this.ctx);
   }
 
   private resetRun(): void {
@@ -1056,110 +1016,9 @@ export class GameEngine {
   }
 
   private syncAllVisuals(alpha: number, realDt: number): void {
-    if (this.ctx.mode === 'char_select') {
-      this.ctx.playerVisual.updatePreview(
-        this.ctx.selectedCharacterId,
-        realDt,
-        this.ctx.time.elapsedReal,
-        0,
-        4.5
-      );
-    } else {
-      this.ctx.playerVisual.update(
-        this.ctx.world.player,
-        alpha,
-        realDt,
-        this.ctx.time.elapsedReal,
-        this.ctx.toggles.forceParryWindowVisible,
-        this.ctx.toggles.showHitboxes,
-        this.ctx.debugOpen
-      );
-    }
-
-    for (let i = 0; i < this.ctx.world.dummies.length; i++) {
-      this.ctx.dummyVisuals[i]?.update(
-        this.ctx.world.dummies[i],
-        alpha,
-        realDt,
-        this.ctx.time.elapsedReal,
-        this.ctx.toggles.showHitboxes,
-        this.ctx.toggles.showTelegraphs,
-        this.ctx.tuners.parryWindowMs
-      );
-    }
-
-    // Reconcile EnemyVisualRig map against world.enemies
-    const biome = BIOMES[this.ctx.currentRoom.biomeId];
-    const activeEnemyIds = new Set<string>();
-    for (const eSim of this.ctx.world.enemies) {
-      activeEnemyIds.add(eSim.id);
-      let rig = this.ctx.enemyVisuals.get(eSim.id);
-      if (!rig) {
-        rig = createEnemyVisualRig(eSim, biome);
-        this.ctx.enemyVisuals.set(eSim.id, rig);
-        this.ctx.scene.add(rig.root);
-      }
-      rig.update(eSim, alpha, realDt, this.ctx.time.elapsedReal, {
-        showHurtbox: this.ctx.toggles.showHitboxes,
-        showTelegraphsAlways: this.ctx.toggles.showTelegraphs,
-        showAiDebug: this.ctx.toggles.showAiDebug,
-        hasToken: this.ctx.world.attackTokens.has(eSim.id),
-        parryWindowMs: this.ctx.tuners.parryWindowMs,
-        playerX: this.ctx.world.player.x,
-        playerZ: this.ctx.world.player.z,
-      });
-    }
-    for (const [id, rig] of this.ctx.enemyVisuals.entries()) {
-      if (!activeEnemyIds.has(id)) {
-        this.ctx.scene.remove(rig.root);
-        rig.dispose();
-        this.ctx.enemyVisuals.delete(id);
-      }
-    }
-
-    if (this.ctx.world.boss && this.ctx.world.boss.state !== 'dead') {
-      if (!this.ctx.bossVisual) {
-        this.ctx.bossVisual = createBossVisualRig(this.ctx.world.boss, biome);
-        this.ctx.scene.add(this.ctx.bossVisual.root);
-      }
-      this.ctx.bossVisual.update(
-        this.ctx.world.boss,
-        alpha,
-        realDt,
-        this.ctx.time.elapsedReal,
-        this.ctx.toggles.showTelegraphs
-      );
-    } else if (this.ctx.bossVisual) {
-      this.ctx.scene.remove(this.ctx.bossVisual.root);
-      this.ctx.bossVisual.dispose();
-      this.ctx.bossVisual = null;
-    }
-
-    const nearest = findNearestPickup(this.ctx);
-    this.ctx.roomVisual.syncWeaponPickups(this.ctx.world.weaponPickups, nearest ? nearest.id : null);
-    this.ctx.roomVisual.syncPendingSpawns(this.ctx.world.pendingSpawns, this.ctx.time.elapsedReal);
-    this.ctx.roomVisual.syncPickups(this.ctx.world.pickups, this.ctx.time.elapsedReal);
-    this.ctx.roomVisual.syncDestructibles(this.ctx.world.destructibles);
-    this.ctx.roomVisual.syncHazards(this.ctx.world.hazards, this.ctx.time.elapsedReal);
-    this.syncUnifiedTelegraphs();
-    if (this.ctx.currentRoom.roomType === 'lobby') {
-      this.ctx.roomVisual.syncLobbyHeroes(
-        this.ctx.world.player.characterId,
-        this.ctx.toggles.unlockAllHeroes,
-        this.ctx.time.elapsedReal
-      );
-    }
-    this.ctx.combatVfx.syncProjectiles(this.ctx.world.projectiles, alpha, this.ctx.time.elapsedReal);
-    this.ctx.combatVfx.syncEnemyOverlays(
-      this.ctx.world.enemies,
-      alpha,
-      realDt,
-      this.ctx.cameraRig.camera,
-      this.ctx.viewW,
-      this.ctx.viewH,
-      this.ctx.world.attackTokens,
-      this.ctx.toggles.showAiDebug
-    );
+    syncAllEntityAndRoomVisuals(this.ctx, alpha, realDt, () => {
+      this.syncUnifiedTelegraphs();
+    });
   }
 
   private readonly onFrame = (rawDtSec: number) => {
@@ -1997,93 +1856,7 @@ export class GameEngine {
     }
 
     const curNearest = findNearestPickup(this.ctx)?.id ?? null;
-    const activeWid = getActiveWeaponId(player);
-    const activeWepDef = WEAPONS[activeWid] ?? WEAPONS.bare_hands;
-
-    if (prevActiveSlot !== player.activeSlotIndex) {
-      this.ctx.playerVisual.getWeaponTipWorldPos(activeWepDef.trailAnchor, _vfxAnchorTmp);
-      this.ctx.vfxManager.trigger(
-        EVENT_TO_VFX.weaponSwap,
-        _vfxAnchorTmp.x,
-        _vfxAnchorTmp.y,
-        _vfxAnchorTmp.z,
-        player.facingAngle,
-        0xfff3d1,
-        1.0
-      );
-    }
-
-    if (prevPhase !== 'windup' && player.attackPhase === 'windup' && activeWid !== 'bare_hands') {
-      this.ctx.playerVisual.getWeaponTipWorldPos(activeWepDef.trailAnchor, _vfxAnchorTmp);
-      this.ctx.vfxManager.trigger(
-        EVENT_TO_VFX.weaponWindup,
-        _vfxAnchorTmp.x,
-        _vfxAnchorTmp.y,
-        _vfxAnchorTmp.z,
-        player.facingAngle,
-        0xffe48f,
-        1.0
-      );
-    }
-
-    if (prevPhase !== 'strike' && player.attackPhase === 'strike') {
-      if (activeWid === 'bare_hands') {
-        const fistId =
-          EVENT_TO_VFX.bareHandsCombo[
-            Math.min(2, Math.max(0, player.comboStep))
-          ];
-        const hand = player.comboStep === 1 ? 'left' : 'right';
-        this.ctx.playerVisual.getHandWorldPos(hand, _vfxAnchorTmp);
-        this.ctx.vfxManager.trigger(
-          fistId,
-          _vfxAnchorTmp.x,
-          0,
-          _vfxAnchorTmp.z,
-          player.facingAngle,
-          0xfff3d1,
-          1.0
-        );
-      } else {
-        const weaponVfxId = EVENT_TO_VFX.weapons[activeWid];
-        if (weaponVfxId) {
-          if (activeWid === 'crag_hammer') {
-            const step = activeWepDef.comboSteps[player.comboStep] ?? activeWepDef.comboSteps[0];
-            const slamX = player.x + Math.cos(player.facingAngle) * 1.4;
-            const slamZ = player.z + Math.sin(player.facingAngle) * 1.4;
-            this.ctx.vfxManager.trigger(
-              weaponVfxId,
-              slamX,
-              0,
-              slamZ,
-              player.facingAngle,
-              0xff8a3d,
-              step.aoeRadius ?? 2.65
-            );
-          } else if (activeWid === 'amber_pistol' || activeWid === 'thorn_staff') {
-            this.ctx.playerVisual.getWeaponTipWorldPos(activeWepDef.trailAnchor, _vfxAnchorTmp);
-            this.ctx.vfxManager.trigger(
-              weaponVfxId,
-              _vfxAnchorTmp.x,
-              0,
-              _vfxAnchorTmp.z,
-              player.facingAngle,
-              activeWid === 'amber_pistol' ? 0xffe48f : 0x63c75a,
-              1.0
-            );
-          } else {
-            this.ctx.vfxManager.trigger(
-              weaponVfxId,
-              player.x,
-              0,
-              player.z,
-              player.facingAngle,
-              activeWid === 'iron_sword' ? 0xe0a43b : 0x56ff8c,
-              1.0
-            );
-          }
-        }
-      }
-    }
+    syncPlayerCombatVfx(this.ctx, prevActiveSlot, prevPhase);
     if (
       prevNearest !== curNearest ||
       prevComboStep !== player.comboStep ||
