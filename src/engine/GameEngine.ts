@@ -1,126 +1,42 @@
 import * as THREE from 'three';
-import { createCameraRig, type CameraRig } from '../core/camera';
+import { createCameraRig } from '../core/camera';
 import { InputManager } from '../core/input';
 import { createRenderLoop, detectSoftwareWebGL, type LoopController } from '../core/loop';
 import { hashStringSeed } from '../core/math';
-import {
-  FIXED_DT,
-  advanceTime,
-  createTimeState,
-  getEffectiveTimeScale,
-  triggerSlowMo,
-  type TimeState,
-} from '../core/time';
+import { createTimeState } from '../core/time';
 import { BIOMES } from '../data/biomes';
-import { LEVEL_ORDER } from '../data/levels';
-import {
-  CHARACTERS,
-  CHARACTER_ORDER,
-  DEFAULT_CHARACTER_ID,
-  LOBBY_HERO_SLOTS,
-} from '../data/characters';
-import { TRAINING_DUMMIES } from '../data/dummies';
-import { ENEMIES, type EnemyArchetypeId } from '../data/enemies';
-import {
-  LOBBY_HUB_ROOM,
-  PHASE1_TEST_ROOM,
-  ROOM_REGISTRY,
-  type DoorSide,
-  type RoomTemplate,
-} from '../data/rooms';
-import { BOSSES } from '../data/bosses';
-import { WEAPONS, RACK_WEAPON_IDS } from '../data/weapons';
-import {
-  createBossVisualRig,
-  type BossVisualRig,
-} from '../entities/boss';
-import {
-  createHubNode,
-  generateRunState,
-  getActiveDungeon,
-  getCurrentRunRoomNode,
-  getDoorSpawnPosition,
-  getOppositeDoor,
-  isDungeonBossGateLocked,
-  markRoomVisitedAndRevealNeighbors,
-  validateSafePathBetweenDoors,
-  type RunState,
-} from '../systems/dungeon';
-import type { RunHudInfo } from '../ui/Minimap';
+import { DEFAULT_CHARACTER_ID } from '../data/characters';
+import type { EnemyArchetypeId } from '../data/enemies';
+import { LOBBY_HUB_ROOM, PHASE1_TEST_ROOM } from '../data/rooms';
 import { createDummyVisualRig, type DummyVisualRig } from '../entities/dummy';
-import { createEnemyVisualRig, type EnemyVisualRig } from '../entities/enemy';
-import { createPlayerVisualRig, type PlayerVisualRig } from '../entities/player';
+import { createPlayerVisualRig } from '../entities/player';
+import { createSimulationWorld, resolveWeaponCompare } from '../game/simulation';
 import { SoundSynth } from '../systems/audio/sfx';
-import type { DashDirMode } from '../systems/combat/dash';
 import {
   createCameraShakeState,
   loadCombatTuners,
-  resetCombatTuners,
-  saveCombatTuners,
-  stepCameraShake,
-  triggerCameraShake,
-  type CameraShakeState,
   type CombatFeelTuners,
-  type DefenseEventLogEntry,
-  type HitLogEntry,
   type WeaponTunerOverride,
 } from '../systems/combat/feel';
+import { generateRunState } from '../systems/dungeon';
+import { buildRoomScene } from '../systems/render/roomBuilder';
 import {
   createConfiguredRenderer,
   createVfxRenderPipeline,
   setupSceneLighting,
   type BloomSettings,
   type PerfOptions,
-  type SceneLightingRig,
-  type VfxRenderPipeline,
 } from '../systems/render/rendererSetup';
-import {
-  createVfxTextureAtlas,
-  type VfxTextureAtlas,
-} from '../systems/vfx/kit/ProceduralVfxTextures';
-import { buildRoomScene, type BuiltRoom } from '../systems/render/roomBuilder';
+import { detectMobileDevice, type VfxQualityTier } from '../systems/vfx/budget';
 import { CombatVfxPool } from '../systems/vfx/combatVfx';
+import { createVfxTextureAtlas } from '../systems/vfx/kit/ProceduralVfxTextures';
 import { ParticlePool } from '../systems/vfx/particlePool';
-import {
-  VfxManager,
-  computeGuardBlockTransform,
-  type VfxEventLogEntry,
-} from '../systems/vfx/vfxManager';
-import {
-  detectMobileDevice,
-  type VfxBudgetState,
-  type VfxQualityTier,
-} from '../systems/vfx/budget';
-import {
-  EVENT_TO_VFX,
-  MAX_HOLD_MS,
-  MIN_HOLD_MS,
-  VFX_EFFECTS,
-  getVfxTotalDurationMs,
-} from '../data/vfx';
-import type { ParryCueLogEntry } from '../systems/vfx/telegraphPass';
-import type { VfxLabSnapshot } from '../ui/VfxLabOverlay';
-import {
-  createSimulationWorld,
-  forceBossPhase,
-  getActiveWeaponId,
-  killBossDebug,
-  resolveWeaponCompare,
-  spawnBossInWorld,
-  spawnDebugWave as simSpawnDebugWave,
-  stepWorldSimulation,
-  swapPlayerCharacter,
-  switchWorldRoom,
-  triggerBossBreak,
-  type SimulationWorld,
-} from '../game/simulation';
-
+import { VfxManager } from '../systems/vfx/vfxManager';
 import type { EngineContext } from './context';
-import { findNearestPickup } from './context';
+import { runEngineFrame } from './frame';
 import {
   closeCharacterSelect,
   enterLobby,
-  handleLobbyInteract,
   openCharacterSelect,
   returnToTitle,
   selectCharacter,
@@ -130,9 +46,7 @@ import {
 import {
   advanceToNextDungeon,
   advanceToNextLevel,
-  beginWipeTransition,
   buyShopItem,
-  checkDoorwayOrPortalTrigger,
   closeShopModal,
   debugBreakBossOrbiters,
   debugForceBossPhase,
@@ -141,10 +55,8 @@ import {
   debugToggleHazards,
   debugTriggerBossBreak,
   debugTriggerCollapseTiles,
-  handleRoomSpecialInteract,
   jumpToLevel,
   openBossGateDebug,
-  resetRun,
   resolvePendingWeaponCompare,
   restartRun,
   resumeGame,
@@ -162,7 +74,6 @@ import {
   enterVfxLab,
   exitVfxLab,
   runVfxAllocCheck,
-  stepVfxLabFrame,
   vfxLabBossStressTest,
   vfxLabPlay,
   vfxLabSelectEffect,
@@ -177,14 +88,6 @@ import {
   vfxLabTogglePause,
 } from './modes/vfxLab';
 import {
-  rebuildVisualsForCurrentWorld,
-  syncAllVisuals,
-} from './sync';
-import { syncPlayerCombatVfx } from './sync/playerVisual';
-import { emitStepSimFeedback, syncUnifiedTelegraphs } from './sync/vfxSync';
-import { emitDebugSnapshot } from './views/debugSnapshot';
-import { emitHudSnapshot } from './views/hudSnapshot';
-import {
   loadTuners,
   resetTuners,
   saveTuners,
@@ -197,6 +100,7 @@ import {
   updateTuners,
   updateWeaponTuner,
 } from './settings';
+import { rebuildVisualsForCurrentWorld, syncAllVisuals } from './sync';
 import {
   type BossHudView,
   type DebugSnapshot,
@@ -208,6 +112,8 @@ import {
   type LobbyLabelView,
   type WeaponCompareView,
 } from './types';
+import { emitDebugSnapshot } from './views/debugSnapshot';
+import { emitHudSnapshot } from './views/hudSnapshot';
 
 export type {
   BossHudView,
@@ -220,6 +126,8 @@ export type {
   LobbyLabelView,
   WeaponCompareView,
 };
+
+/** Thin orchestrator tying together Three.js subsystems, input, frame loop, and mode/view modules. */
 export class GameEngine {
   private readonly ctx: EngineContext;
   private readonly loop: LoopController;
@@ -303,13 +211,13 @@ export class GameEngine {
       onToggleDebug: () => {
         this.ctx.debugOpen = !this.ctx.debugOpen;
         this.ctx.callbacks.onToggleDebug();
-        if (this.ctx.debugOpen) this.emitDebugSnapshot();
+        if (this.ctx.debugOpen) emitDebugSnapshot(this.ctx);
       },
       onTogglePause: () => {
         if (this.ctx.mode === 'playing') {
           if (this.ctx.world.player.pendingWeaponPickup) {
             resolveWeaponCompare(this.ctx.world, false);
-            this.emitHudSnapshot();
+            emitHudSnapshot(this.ctx);
             return;
           }
           this.setMode('paused');
@@ -321,12 +229,12 @@ export class GameEngine {
       },
       onToggleMute: () => {
         this.ctx.sfx.toggleMute();
-        this.emitHudSnapshot();
+        emitHudSnapshot(this.ctx);
       },
       onToggleMap: () => {
         if (this.ctx.mode === 'playing' && !this.ctx.inSandboxRoom) {
           this.ctx.fullMapOpen = !this.ctx.fullMapOpen;
-          this.emitHudSnapshot();
+          emitHudSnapshot(this.ctx);
         }
       },
       onTitleConfirm: () => {
@@ -410,11 +318,11 @@ export class GameEngine {
       lastAimAngle: PHASE1_TEST_ROOM.playerSpawn.facingAngle,
       viewW,
       viewH,
-      emitHud: () => this.emitHudSnapshot(),
-      emitDebug: () => this.emitDebugSnapshot(),
+      emitHud: () => emitHudSnapshot(this.ctx),
+      emitDebug: () => emitDebugSnapshot(this.ctx),
       setMode: (next) => this.setMode(next),
-      syncAllVisuals: (alpha, realDt) => this.syncAllVisuals(alpha, realDt),
-      rebuildVisuals: () => this.rebuildVisualsForCurrentWorld(),
+      syncAllVisuals: (alpha, realDt) => syncAllVisuals(this.ctx, alpha, realDt),
+      rebuildVisuals: () => rebuildVisualsForCurrentWorld(this.ctx),
     };
 
     this.resizeObserver = new ResizeObserver(() => {
@@ -440,74 +348,13 @@ export class GameEngine {
       this.startGame();
     } else {
       this.setMode('title');
-      this.syncAllVisuals(1, 0.016);
+      syncAllVisuals(this.ctx, 1, 0.016);
     }
 
-    this.loop = createRenderLoop(renderer, isSoftwareGl, this.onFrame);
+    this.loop = createRenderLoop(renderer, isSoftwareGl, (rawDtSec) =>
+      runEngineFrame(this.ctx, rawDtSec)
+    );
     this.loop.start();
-  }
-  public setDebugOpen(open: boolean): void {
-    setDebugOpen(this.ctx, open);
-  }
-
-  public getMode(): GameModeState {
-    return this.ctx.mode;
-  }
-
-  public openCharacterSelect(): void {
-    openCharacterSelect(this.ctx);
-  }
-
-  public closeCharacterSelect(): void {
-    closeCharacterSelect(this.ctx);
-  }
-
-  public selectCharacter(characterId: string): void {
-    selectCharacter(this.ctx, characterId);
-  }
-
-  public swapCharacterLive(): void {
-    swapCharacterLive(this.ctx);
-  }
-
-  public resolvePendingWeaponCompare(replaceActiveSlot: boolean): void {
-    resolvePendingWeaponCompare(this.ctx, replaceActiveSlot);
-  }
-
-  public updateTuners(patch: Partial<CombatFeelTuners>): void {
-    updateTuners(this.ctx, patch);
-  }
-
-  public updateWeaponTuner(weaponId: string, patch: Partial<WeaponTunerOverride>): void {
-    updateWeaponTuner(this.ctx, weaponId, patch);
-  }
-
-  public saveTuners(): void {
-    saveTuners(this.ctx);
-  }
-
-  public loadTuners(): void {
-    loadTuners(this.ctx);
-  }
-
-  public resetTuners(): void {
-    resetTuners(this.ctx);
-  }
-
-  public updateDebugToggles(patch: Partial<DebugToggles>): void {
-    updateDebugToggles(this.ctx, patch);
-  }
-
-  public updateSettings(patch: Partial<{ muted: boolean; shakeEnabled: boolean; showDamageNumbers: boolean }>): void {
-    updateSettings(this.ctx, patch);
-  }
-
-  public enterLobby(): void {
-    enterLobby(this.ctx);
-  }
-
-  public startRunFromLobby(): void {
-    startRunFromLobby(this.ctx);
   }
 
   private setMode(next: GameModeState): void {
@@ -518,443 +365,69 @@ export class GameEngine {
     if (next !== 'playing' && document.pointerLockElement) {
       document.exitPointerLock?.();
     }
-    this.emitHudSnapshot();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
-  }
-
-  public startGame(): void {
-    startGame(this.ctx);
-  }
-
-  public resumeGame(): void {
-    resumeGame(this.ctx);
-  }
-
-  public toggleFullMap(): void {
-    toggleFullMap(this.ctx);
-  }
-
-  public switchRoom(roomId: string): void {
-    switchRoom(this.ctx, roomId);
-  }
-
-  public teleportToRunRoom(roomId: string): void {
-    teleportToRunRoom(this.ctx, roomId);
-  }
-
-  public advanceToNextDungeon(): void {
-    advanceToNextDungeon(this.ctx);
-  }
-
-  public teleportToBossRoom(): void {
-    teleportToBossRoom(this.ctx);
-  }
-
-  public openBossGateDebug(): void {
-    openBossGateDebug(this.ctx);
-  }
-
-  public closeShopModal(): void {
-    closeShopModal(this.ctx);
-  }
-
-  public buyShopItem(index: number): void {
-    buyShopItem(this.ctx, index);
-  }
-
-  public spawnDebugWave(archetypeId: EnemyArchetypeId, count: number): void {
-    spawnDebugWave(this.ctx, archetypeId, count);
-  }
-
-  public retryArena(): void {
-    retryArena(this.ctx);
-  }
-
-  public advanceToNextLevel(): void {
-    advanceToNextLevel(this.ctx);
-  }
-
-  public jumpToLevel(levelNumber: number, toBossRoom = false): void {
-    jumpToLevel(this.ctx, levelNumber, toBossRoom);
-  }
-
-  public debugForceBossPhase(phase: 2 | 3): void {
-    debugForceBossPhase(this.ctx, phase);
-  }
-
-  public debugTriggerBossBreak(): void {
-    debugTriggerBossBreak(this.ctx);
-  }
-
-  public debugKillBoss(): void {
-    debugKillBoss(this.ctx);
-  }
-
-  public debugSpawnBossInArena(bossId?: string): void {
-    debugSpawnBossInArena(this.ctx, bossId);
-  }
-
-  public returnToTrainingCourtyard(): void {
-    returnToTrainingCourtyard(this.ctx);
-  }
-
-  public restartRun(newSeed?: string): void {
-    restartRun(this.ctx, newSeed);
-  }
-
-  public returnToTitle(): void {
-    returnToTitle(this.ctx);
-  }
-
-  public toggleMute(): void {
-    toggleMute(this.ctx);
-  }
-
-  public togglePause(): void {
-    togglePause(this.ctx);
-  }
-
-  private rebuildVisualsForCurrentWorld(): void {
-    rebuildVisualsForCurrentWorld(this.ctx);
-  }
-
-  private syncAllVisuals(alpha: number, realDt: number): void {
-    syncAllVisuals(this.ctx, alpha, realDt);
-  }
-
-  private readonly onFrame = (rawDtSec: number) => {
-    this.ctx.legacyVfxCallsThisFrame = 0;
-    const dt = Math.min(rawDtSec, 0.05);
-
-    this.ctx.fpsAccum += rawDtSec;
-    this.ctx.fpsFrames++;
-    if (this.ctx.fpsAccum >= 0.4) {
-      this.ctx.smoothedFps = Math.round(this.ctx.fpsFrames / this.ctx.fpsAccum);
-      this.ctx.smoothedFrameMs = Number(((this.ctx.fpsAccum / this.ctx.fpsFrames) * 1000).toFixed(1));
-      this.ctx.fpsAccum = 0;
-      this.ctx.fpsFrames = 0;
-    }
-
-    if (this.ctx.mode === 'title') {
-      this.ctx.time.elapsedReal += dt;
-      this.ctx.roomVisual.updateAmbient(this.ctx.time.elapsedReal);
-      this.syncAllVisuals(1, dt);
-      this.ctx.cameraRig.updateTitlePan(this.ctx.time.elapsedReal, dt);
-      this.ctx.vfxPipeline.render(
-      this.ctx.scene,
-      this.ctx.cameraRig.camera,
-      this.ctx.particles.getActiveCount() > 0 || this.ctx.vfxManager.getActiveCount() > 0
-    );
-      return;
-    }
-
-    if (this.ctx.mode === 'char_select') {
-      this.ctx.time.elapsedReal += dt;
-      this.ctx.roomVisual.updateAmbient(this.ctx.time.elapsedReal);
-      this.syncAllVisuals(1, dt);
-      this.ctx.cameraRig.updateCharacterSelect(0, 4.5, dt);
-      this.ctx.vfxPipeline.render(
-      this.ctx.scene,
-      this.ctx.cameraRig.camera,
-      this.ctx.particles.getActiveCount() > 0 || this.ctx.vfxManager.getActiveCount() > 0
-    );
-      return;
-    }
-
-    if (this.ctx.mode === 'paused' || this.ctx.mode === 'gameover') {
-      this.ctx.vfxPipeline.render(
-      this.ctx.scene,
-      this.ctx.cameraRig.camera,
-      this.ctx.particles.getActiveCount() > 0 || this.ctx.vfxManager.getActiveCount() > 0
-    );
-      return;
-    }
-
-    if (this.ctx.mode === 'vfxlab') {
-      stepVfxLabFrame(this.ctx, dt);
-      return;
-    }
-
-    const player = this.ctx.world.player;
-    const prevNearest = findNearestPickup(this.ctx)?.id ?? null;
-
-    // Handle 300ms chunky wipe transition
-    if (this.ctx.wipePhase !== 'none') {
-      this.ctx.wipeTimer -= dt;
-      if (this.ctx.wipePhase === 'closing' && this.ctx.wipeTimer <= 0) {
-        const fn = this.ctx.pendingTransition;
-        this.ctx.pendingTransition = null;
-        fn?.();
-        this.ctx.wipePhase = 'opening';
-        this.ctx.wipeTimer = 0.15;
-        this.emitHudSnapshot();
-      } else if (this.ctx.wipePhase === 'opening' && this.ctx.wipeTimer <= 0) {
-        this.ctx.wipePhase = 'none';
-        this.ctx.wipeTimer = 0;
-        this.emitHudSnapshot();
-      }
-      this.ctx.time.elapsedReal += dt;
-      this.ctx.roomVisual.updateAmbient(this.ctx.time.elapsedReal, dt);
-      this.syncAllVisuals(this.ctx.time.alpha, dt);
-      this.ctx.vfxPipeline.render(
-      this.ctx.scene,
-      this.ctx.cameraRig.camera,
-      this.ctx.particles.getActiveCount() > 0 || this.ctx.vfxManager.getActiveCount() > 0
-    );
-      return;
-    }
-
-    // Pause simulation while Weapon Compare Card, Full Map, Shop, or Level Complete is open
-    if (
-      player.pendingWeaponPickup ||
-      this.ctx.fullMapOpen ||
-      this.ctx.shopModalOpen ||
-      this.ctx.levelCompleteOpen
-    ) {
-      this.ctx.time.elapsedReal += dt;
-      this.ctx.roomVisual.updateAmbient(this.ctx.time.elapsedReal, dt);
-      this.syncAllVisuals(this.ctx.time.alpha, dt);
-      this.ctx.vfxPipeline.render(
-      this.ctx.scene,
-      this.ctx.cameraRig.camera,
-      this.ctx.particles.getActiveCount() > 0 || this.ctx.vfxManager.getActiveCount() > 0
-    );
-      return;
-    }
-
-    if (this.ctx.bossGateWarningTimer > 0) {
-      this.ctx.bossGateWarningTimer = Math.max(0, this.ctx.bossGateWarningTimer - dt);
-    }
-    if (this.ctx.lobbyHeroCardTimer > 0) {
-      this.ctx.lobbyHeroCardTimer = Math.max(0, this.ctx.lobbyHeroCardTimer - dt);
-      if (this.ctx.lobbyHeroCardTimer === 0) {
-        this.ctx.lobbyHeroCard = null;
-        this.emitHudSnapshot();
-      }
-    }
-
-    const inputSnap = this.ctx.input.sample(this.ctx.cameraRig.camera, player.x, player.z);
-    const dx = inputSnap.aimWorldX - player.x;
-    const dz = inputSnap.aimWorldZ - player.z;
-    if (dx * dx + dz * dz > 0.01) {
-      this.ctx.lastAimAngle = Math.atan2(dz, dx);
-    }
-
-    const steps = advanceTime(this.ctx.time, dt);
-    let hudDirty = false;
-    let diedThisFrame = false;
-    const prevComboStep = player.comboStep;
-    const prevPhase = player.attackPhase;
-    const prevState = player.state;
-    const prevActiveSlot = player.activeSlotIndex;
-
-    for (let s = 0; s < steps; s++) {
-      const res = stepWorldSimulation(
-        this.ctx.world,
-        {
-          moveX: inputSnap.moveX,
-          moveZ: inputSnap.moveZ,
-          aimAngle: this.ctx.lastAimAngle,
-          attackJustPressed: s === 0 ? inputSnap.attackJustPressed : false,
-          attackHeld: inputSnap.attackHeld,
-          guardJustPressed: s === 0 ? inputSnap.guardJustPressed : false,
-          guardHeld: inputSnap.guardHeld,
-          dashJustPressed: s === 0 ? inputSnap.dashJustPressed : false,
-          skillQJustPressed: s === 0 ? inputSnap.skillQJustPressed : false,
-          skillEJustPressed: s === 0 ? inputSnap.skillEJustPressed : false,
-          swapJustPressed: s === 0 ? inputSnap.swapJustPressed : false,
-          interactJustPressed: s === 0 ? inputSnap.interactJustPressed : false,
-        },
-        this.ctx.currentRoom,
-        FIXED_DT,
-        this.ctx.tuners
-      );
-
-      if (emitStepSimFeedback(this.ctx, res)) {
-        hudDirty = true;
-      }
-
-      if (res.playerDied) {
-        diedThisFrame = true;
-        break;
-      }
-    }
-
-    if (diedThisFrame) {
-      this.setMode('gameover');
-      this.syncAllVisuals(1, dt);
-      this.ctx.vfxPipeline.render(
-      this.ctx.scene,
-      this.ctx.cameraRig.camera,
-      this.ctx.particles.getActiveCount() > 0 || this.ctx.vfxManager.getActiveCount() > 0
-    );
-      return;
-    }
-
-    // Room special interactions (Lobby hero switch, Treasure Chest, Heal Spring, Shop)
-    if (this.ctx.mode === 'lobby' && inputSnap.interactJustPressed && !findNearestPickup(this.ctx)) {
-      handleLobbyInteract(this.ctx);
-    } else if (!this.ctx.inSandboxRoom && this.ctx.mode === 'playing' && inputSnap.interactJustPressed && !findNearestPickup(this.ctx)) {
-      handleRoomSpecialInteract(this.ctx);
-    }
-
-    // Lobby north portal -> Start Run with 300ms wipe
-    if (this.ctx.mode === 'lobby' && this.ctx.wipePhase === 'none') {
-      if (player.z <= -this.ctx.currentRoom.halfDepth + 1.45 && Math.abs(player.x) <= 1.9) {
-        beginWipeTransition(this.ctx, () => {
-          startRunFromLobby(this.ctx);
-        });
-      }
-    }
-
-    // Check doorway & portal transitions when room is unlocked
-    if (this.ctx.mode === 'playing' && !this.ctx.inSandboxRoom && !this.ctx.world.encounter.locked && this.ctx.wipePhase === 'none') {
-      checkDoorwayOrPortalTrigger(this.ctx);
-    }
-
-    const curNearest = findNearestPickup(this.ctx)?.id ?? null;
-    syncPlayerCombatVfx(this.ctx, prevActiveSlot, prevPhase);
-    if (
-      prevNearest !== curNearest ||
-      prevComboStep !== player.comboStep ||
-      prevPhase !== player.attackPhase ||
-      prevState !== player.state
-    ) {
-      hudDirty = true;
-    }
-
-    this.ctx.roomVisual.updateAmbient(this.ctx.time.elapsedReal, dt);
-    this.ctx.vfxManager.update(dt, this.ctx.smoothedFrameMs || dt * 1000);
-    this.ctx.particles.update(dt);
-    this.ctx.combatVfx.update(dt, this.ctx.cameraRig.camera, this.ctx.viewW, this.ctx.viewH);
-    stepCameraShake(this.ctx.shake, dt, this.ctx.time.elapsedReal, this.ctx.tuners);
-    this.syncAllVisuals(this.ctx.time.alpha, dt);
-    if (this.ctx.world.boss?.state === 'intro') {
-      this.ctx.cameraRig.updateGameplayFollow(
-        this.ctx.world.boss.x * 0.4,
-        this.ctx.world.boss.z * 0.45,
-        -Math.PI / 2,
-        dt,
-        this.ctx.shake
-      );
-    } else {
-      this.ctx.cameraRig.updateGameplayFollow(
-        player.x,
-        player.z,
-        this.ctx.lastAimAngle,
-        dt,
-        this.ctx.shake
-      );
-    }
-
-    this.ctx.vfxPipeline.render(
-      this.ctx.scene,
-      this.ctx.cameraRig.camera,
-      this.ctx.particles.getActiveCount() > 0 || this.ctx.vfxManager.getActiveCount() > 0
-    );
-
-    this.ctx.hudThrottleAccum += dt;
-    if (hudDirty || this.ctx.hudThrottleAccum >= 0.1) {
-      this.ctx.hudThrottleAccum = 0;
-      this.emitHudSnapshot();
-    }
-
-    if (this.ctx.debugOpen) {
-      this.ctx.debugThrottleAccum += dt;
-      if (hudDirty || this.ctx.debugThrottleAccum >= 0.1) {
-        this.ctx.debugThrottleAccum = 0;
-        this.emitDebugSnapshot();
-      }
-    }
-  };
-
-  private emitHudSnapshot(): void {
     emitHudSnapshot(this.ctx);
+    if (this.ctx.debugOpen) emitDebugSnapshot(this.ctx);
   }
 
-  public vfxLabSetTelegraphScrub(progress: number, shape?: 'circle' | 'line' | 'cone'): void {
-    vfxLabSetTelegraphScrub(this.ctx, progress, shape);
-  }
-
-  public vfxLabStressTest(): void {
-    vfxLabStressTest(this.ctx);
-  }
-
-  public vfxLabBossStressTest(): void {
-    vfxLabBossStressTest(this.ctx);
-  }
-
-  public enterVfxLab(): void {
-    enterVfxLab(this.ctx);
-  }
-
-  public exitVfxLab(): void {
-    exitVfxLab(this.ctx);
-  }
-
-  public vfxLabSelectEffect(id: string): void {
-    vfxLabSelectEffect(this.ctx, id);
-  }
-
-  public vfxLabPlay(): void {
-    vfxLabPlay(this.ctx);
-  }
-
-  public vfxLabTogglePause(): void {
-    vfxLabTogglePause(this.ctx);
-  }
-
-  public vfxLabToggleLoop(): void {
-    vfxLabToggleLoop(this.ctx);
-  }
-
-  public vfxLabSetSpeed(speed: 0.1 | 0.25 | 1): void {
-    vfxLabSetSpeed(this.ctx, speed);
-  }
-
-  public vfxLabStepFrame(dir: -1 | 1): void {
-    vfxLabStepFrame(this.ctx, dir);
-  }
-
-  public vfxLabToggleBloom(): void {
-    vfxLabToggleBloom(this.ctx);
-  }
-
-  public vfxLabToggleDepthSoft(): void {
-    vfxLabToggleDepthSoft(this.ctx);
-  }
-
-  public vfxLabSetTier(tier: VfxQualityTier): void {
-    vfxLabSetTier(this.ctx, tier);
-  }
-
-  public runVfxAllocCheck(): void {
-    runVfxAllocCheck(this.ctx);
-  }
-
-  private emitDebugSnapshot(): void {
-    emitDebugSnapshot(this.ctx);
-  }
-
-  public debugBreakBossOrbiters(): void {
-    debugBreakBossOrbiters(this.ctx);
-  }
-
-  public debugToggleHazards(): void {
-    debugToggleHazards(this.ctx);
-  }
-
-  public debugTriggerCollapseTiles(): void {
-    debugTriggerCollapseTiles(this.ctx);
-  }
-
-  public updatePerfOptions(patch: Partial<PerfOptions>): void {
-    updatePerfOptions(this.ctx, patch);
-  }
-
-  public updateBloomSettings(patch: Partial<BloomSettings>): void {
-    updateBloomSettings(this.ctx, patch);
-  }
+  public setDebugOpen(open: boolean): void { setDebugOpen(this.ctx, open); }
+  public getMode(): GameModeState { return this.ctx.mode; }
+  public openCharacterSelect(): void { openCharacterSelect(this.ctx); }
+  public closeCharacterSelect(): void { closeCharacterSelect(this.ctx); }
+  public selectCharacter(characterId: string): void { selectCharacter(this.ctx, characterId); }
+  public swapCharacterLive(): void { swapCharacterLive(this.ctx); }
+  public resolvePendingWeaponCompare(replaceActiveSlot: boolean): void { resolvePendingWeaponCompare(this.ctx, replaceActiveSlot); }
+  public updateTuners(patch: Partial<CombatFeelTuners>): void { updateTuners(this.ctx, patch); }
+  public updateWeaponTuner(weaponId: string, patch: Partial<WeaponTunerOverride>): void { updateWeaponTuner(this.ctx, weaponId, patch); }
+  public saveTuners(): void { saveTuners(this.ctx); }
+  public loadTuners(): void { loadTuners(this.ctx); }
+  public resetTuners(): void { resetTuners(this.ctx); }
+  public updateDebugToggles(patch: Partial<DebugToggles>): void { updateDebugToggles(this.ctx, patch); }
+  public updateSettings(patch: Partial<{ muted: boolean; shakeEnabled: boolean; showDamageNumbers: boolean }>): void { updateSettings(this.ctx, patch); }
+  public enterLobby(): void { enterLobby(this.ctx); }
+  public startRunFromLobby(): void { startRunFromLobby(this.ctx); }
+  public startGame(): void { startGame(this.ctx); }
+  public resumeGame(): void { resumeGame(this.ctx); }
+  public toggleFullMap(): void { toggleFullMap(this.ctx); }
+  public switchRoom(roomId: string): void { switchRoom(this.ctx, roomId); }
+  public teleportToRunRoom(roomId: string): void { teleportToRunRoom(this.ctx, roomId); }
+  public advanceToNextDungeon(): void { advanceToNextDungeon(this.ctx); }
+  public teleportToBossRoom(): void { teleportToBossRoom(this.ctx); }
+  public openBossGateDebug(): void { openBossGateDebug(this.ctx); }
+  public closeShopModal(): void { closeShopModal(this.ctx); }
+  public buyShopItem(index: number): void { buyShopItem(this.ctx, index); }
+  public spawnDebugWave(archetypeId: EnemyArchetypeId, count: number): void { spawnDebugWave(this.ctx, archetypeId, count); }
+  public retryArena(): void { retryArena(this.ctx); }
+  public advanceToNextLevel(): void { advanceToNextLevel(this.ctx); }
+  public jumpToLevel(levelNumber: number, toBossRoom = false): void { jumpToLevel(this.ctx, levelNumber, toBossRoom); }
+  public debugForceBossPhase(phase: 2 | 3): void { debugForceBossPhase(this.ctx, phase); }
+  public debugTriggerBossBreak(): void { debugTriggerBossBreak(this.ctx); }
+  public debugKillBoss(): void { debugKillBoss(this.ctx); }
+  public debugSpawnBossInArena(bossId?: string): void { debugSpawnBossInArena(this.ctx, bossId); }
+  public returnToTrainingCourtyard(): void { returnToTrainingCourtyard(this.ctx); }
+  public restartRun(newSeed?: string): void { restartRun(this.ctx, newSeed); }
+  public returnToTitle(): void { returnToTitle(this.ctx); }
+  public toggleMute(): void { toggleMute(this.ctx); }
+  public togglePause(): void { togglePause(this.ctx); }
+  public vfxLabSetTelegraphScrub(progress: number, shape?: 'circle' | 'line' | 'cone'): void { vfxLabSetTelegraphScrub(this.ctx, progress, shape); }
+  public vfxLabStressTest(): void { vfxLabStressTest(this.ctx); }
+  public vfxLabBossStressTest(): void { vfxLabBossStressTest(this.ctx); }
+  public enterVfxLab(): void { enterVfxLab(this.ctx); }
+  public exitVfxLab(): void { exitVfxLab(this.ctx); }
+  public vfxLabSelectEffect(id: string): void { vfxLabSelectEffect(this.ctx, id); }
+  public vfxLabPlay(): void { vfxLabPlay(this.ctx); }
+  public vfxLabTogglePause(): void { vfxLabTogglePause(this.ctx); }
+  public vfxLabToggleLoop(): void { vfxLabToggleLoop(this.ctx); }
+  public vfxLabSetSpeed(speed: 0.1 | 0.25 | 1): void { vfxLabSetSpeed(this.ctx, speed); }
+  public vfxLabStepFrame(dir: -1 | 1): void { vfxLabStepFrame(this.ctx, dir); }
+  public vfxLabToggleBloom(): void { vfxLabToggleBloom(this.ctx); }
+  public vfxLabToggleDepthSoft(): void { vfxLabToggleDepthSoft(this.ctx); }
+  public vfxLabSetTier(tier: VfxQualityTier): void { vfxLabSetTier(this.ctx, tier); }
+  public runVfxAllocCheck(): void { runVfxAllocCheck(this.ctx); }
+  public debugBreakBossOrbiters(): void { debugBreakBossOrbiters(this.ctx); }
+  public debugToggleHazards(): void { debugToggleHazards(this.ctx); }
+  public debugTriggerCollapseTiles(): void { debugTriggerCollapseTiles(this.ctx); }
+  public updatePerfOptions(patch: Partial<PerfOptions>): void { updatePerfOptions(this.ctx, patch); }
+  public updateBloomSettings(patch: Partial<BloomSettings>): void { updateBloomSettings(this.ctx, patch); }
 
   public dispose(): void {
     this.loop.stop();
@@ -981,4 +454,3 @@ export class GameEngine {
     }
   }
 }
-
