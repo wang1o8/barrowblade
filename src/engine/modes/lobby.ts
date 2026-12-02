@@ -12,6 +12,7 @@ import {
   swapPlayerCharacter,
 } from '../../game/simulation';
 import type { EngineContext } from '../context';
+import { resetRun } from './run';
 
 function findNearbyLobbySlot(ctx: EngineContext): LobbyHeroSlot | null {
   const p = ctx.world.player;
@@ -63,6 +64,24 @@ export function enterLobby(ctx: EngineContext): void {
   ctx.lastAimAngle = ctx.world.player.facingAngle;
   ctx.cameraRig.snapToPlayer(ctx.world.player.x, ctx.world.player.z);
   ctx.setMode('lobby');
+}
+
+export function startRunFromLobby(ctx: EngineContext): void {
+  ctx.sfx.unlock();
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('barrowblade_save_v1', '1');
+      ctx.hasSave = true;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  ctx.inSandboxRoom = false;
+  ctx.fullMapOpen = false;
+  ctx.lobbyHeroCard = null;
+  resetRun(ctx);
+  ctx.cameraRig.snapToPlayer(ctx.world.player.x, ctx.world.player.z);
+  ctx.setMode('playing');
 }
 
 export function returnToTitle(ctx: EngineContext): void {

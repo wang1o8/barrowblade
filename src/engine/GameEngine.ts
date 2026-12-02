@@ -124,8 +124,40 @@ import {
   openCharacterSelect,
   returnToTitle,
   selectCharacter,
+  startRunFromLobby,
   swapCharacterLive,
 } from './modes/lobby';
+import {
+  advanceToNextDungeon,
+  advanceToNextLevel,
+  beginWipeTransition,
+  buyShopItem,
+  checkDoorwayOrPortalTrigger,
+  closeShopModal,
+  debugBreakBossOrbiters,
+  debugForceBossPhase,
+  debugKillBoss,
+  debugSpawnBossInArena,
+  debugToggleHazards,
+  debugTriggerBossBreak,
+  debugTriggerCollapseTiles,
+  handleRoomSpecialInteract,
+  jumpToLevel,
+  openBossGateDebug,
+  resetRun,
+  resolvePendingWeaponCompare,
+  restartRun,
+  resumeGame,
+  retryArena,
+  returnToTrainingCourtyard,
+  spawnDebugWave,
+  startGame,
+  switchRoom,
+  teleportToBossRoom,
+  teleportToRunRoom,
+  toggleFullMap,
+  togglePause,
+} from './modes/run';
 import {
   rebuildVisualsForCurrentWorld,
   syncAllVisuals,
@@ -421,13 +453,7 @@ export class GameEngine {
   }
 
   public resolvePendingWeaponCompare(replaceActiveSlot: boolean): void {
-    const replaced = resolveWeaponCompare(this.ctx.world, replaceActiveSlot);
-    if (replaced) {
-      this.ctx.sfx.playWeaponSwap();
-    }
-    this.ctx.input.clearHeld();
-    this.emitHudSnapshot();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    resolvePendingWeaponCompare(this.ctx, replaceActiveSlot);
   }
 
   public updateTuners(patch: Partial<CombatFeelTuners>): void {
@@ -463,21 +489,7 @@ export class GameEngine {
   }
 
   public startRunFromLobby(): void {
-    this.ctx.sfx.unlock();
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('barrowblade_save_v1', '1');
-        this.ctx.hasSave = true;
-      }
-    } catch {
-      // Ignore storage errors
-    }
-    this.ctx.inSandboxRoom = false;
-    this.ctx.fullMapOpen = false;
-    this.ctx.lobbyHeroCard = null;
-    this.resetRun();
-    this.ctx.cameraRig.snapToPlayer(this.ctx.world.player.x, this.ctx.world.player.z);
-    this.setMode('playing');
+    startRunFromLobby(this.ctx);
   }
 
   private setMode(next: GameModeState): void {
@@ -493,348 +505,83 @@ export class GameEngine {
   }
 
   public startGame(): void {
-    this.ctx.sfx.unlock();
-    this.ctx.inSandboxRoom = false;
-    this.ctx.fullMapOpen = false;
-    this.resetRun();
-    this.ctx.cameraRig.snapToPlayer(this.ctx.world.player.x, this.ctx.world.player.z);
-    this.setMode('playing');
+    startGame(this.ctx);
   }
 
   public resumeGame(): void {
-    if (this.ctx.mode === 'paused') {
-      this.setMode('playing');
-    }
+    resumeGame(this.ctx);
   }
 
   public toggleFullMap(): void {
-    if (this.ctx.mode === 'playing' && !this.ctx.inSandboxRoom) {
-      this.ctx.fullMapOpen = !this.ctx.fullMapOpen;
-      this.emitHudSnapshot();
-    }
+    toggleFullMap(this.ctx);
   }
 
   public switchRoom(roomId: string): void {
-    const nextRoom = ROOM_REGISTRY[roomId];
-    if (!nextRoom) return;
-    this.ctx.inSandboxRoom = true;
-    this.ctx.fullMapOpen = false;
-    this.ctx.currentRoom = nextRoom;
-    switchWorldRoom(this.ctx.world, nextRoom);
-    this.rebuildVisualsForCurrentWorld();
-    this.ctx.lastAimAngle = this.ctx.world.player.facingAngle;
-    this.ctx.cameraRig.snapToPlayer(this.ctx.world.player.x, this.ctx.world.player.z);
-    if (nextRoom.isCombatRoom) {
-      this.ctx.sfx.playGateSlam(true);
-    }
-    this.syncAllVisuals(1, 0.016);
-    if (this.ctx.mode !== 'playing') {
-      this.setMode('playing');
-    } else {
-      this.emitHudSnapshot();
-      if (this.ctx.debugOpen) this.emitDebugSnapshot();
-    }
+    switchRoom(this.ctx, roomId);
   }
 
   public teleportToRunRoom(roomId: string): void {
-    this.ctx.inSandboxRoom = false;
-    this.ctx.fullMapOpen = false;
-    if (roomId === 'hub') {
-      this.enterHubImmediate(this.ctx.run.currentDungeonIndex === 3 ? 2 : this.ctx.run.currentDungeonIndex);
-    } else {
-      this.enterRunRoomImmediate(roomId);
-    }
-    if (this.ctx.mode !== 'playing') this.setMode('playing');
-    else {
-      this.emitHudSnapshot();
-      if (this.ctx.debugOpen) this.emitDebugSnapshot();
-    }
+    teleportToRunRoom(this.ctx, roomId);
   }
 
   public advanceToNextDungeon(): void {
-    this.ctx.inSandboxRoom = false;
-    this.ctx.fullMapOpen = false;
-    const nextIdx = this.ctx.run.inHub
-      ? this.ctx.run.currentDungeonIndex
-      : (Math.min(3, this.ctx.run.currentDungeonIndex + 1) as 1 | 2 | 3);
-    this.ctx.run.inHub = false;
-    this.ctx.run.currentDungeonIndex = nextIdx;
-    const dungeon = getActiveDungeon(this.ctx.run);
-    this.enterRunRoomImmediate(dungeon.startRoomId);
-    if (this.ctx.mode !== 'playing') this.setMode('playing');
-    else {
-      this.emitHudSnapshot();
-      if (this.ctx.debugOpen) this.emitDebugSnapshot();
-    }
+    advanceToNextDungeon(this.ctx);
   }
 
   public teleportToBossRoom(): void {
-    this.ctx.inSandboxRoom = false;
-    this.ctx.fullMapOpen = false;
-    this.ctx.run.inHub = false;
-    this.ctx.run.currentDungeonIndex = 3;
-    const d3 = getActiveDungeon(this.ctx.run);
-    this.enterRunRoomImmediate(d3.finalRoomId);
-    if (this.ctx.mode !== 'playing') this.setMode('playing');
-    else {
-      this.emitHudSnapshot();
-      if (this.ctx.debugOpen) this.emitDebugSnapshot();
-    }
+    teleportToBossRoom(this.ctx);
   }
 
   public openBossGateDebug(): void {
-    this.ctx.run.bossGateOpenedByDebug = true;
-    this.ctx.bossGateWarningTimer = 0;
-    this.emitHudSnapshot();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    openBossGateDebug(this.ctx);
   }
 
   public closeShopModal(): void {
-    this.ctx.shopModalOpen = false;
-    this.ctx.input.clearHeld();
-    this.emitHudSnapshot();
+    closeShopModal(this.ctx);
   }
 
   public buyShopItem(index: number): void {
-    if (this.ctx.inSandboxRoom) return;
-    const node = getCurrentRunRoomNode(this.ctx.run);
-    if (node.shopPurchasedIndices.includes(index)) return;
-    const p = this.ctx.world.player;
-    const costs = [20, 12, 25];
-    const cost = costs[index] ?? 999;
-    if (p.coins < cost) return;
-
-    p.coins -= cost;
-    node.shopPurchasedIndices.push(index);
-    if (index === 0) {
-      p.maxHp += 1;
-      p.hp = Math.min(p.maxHp, p.hp + 1);
-    } else if (index === 1) {
-      p.armor = Math.min(p.maxArmor, p.armor + 1);
-    } else if (index === 2) {
-      const wid = RACK_WEAPON_IDS[(node.roomSeed + index) % RACK_WEAPON_IDS.length];
-      this.ctx.world.weaponPickups.push({
-        id: `shop_wep_${node.id}_${Date.now()}`,
-        weaponId: wid,
-        x: p.x,
-        z: p.z + 1.2,
-      });
-    }
-    this.ctx.sfx.playPickup('coin');
-    this.emitHudSnapshot();
-  }
-
-  private beginWipeTransition(action: () => void): void {
-    if (this.ctx.wipePhase !== 'none') return;
-    this.ctx.wipePhase = 'closing';
-    this.ctx.wipeTimer = 0.15;
-    this.ctx.pendingTransition = action;
-    this.ctx.input.clearHeld();
-    this.emitHudSnapshot();
-  }
-
-  private enterRunRoomImmediate(targetRoomId: string, entrySide?: DoorSide): void {
-    // Persist current room cleared & destructible state before leaving
-    if (!this.ctx.inSandboxRoom && !this.ctx.run.inHub) {
-      const prevNode = getCurrentRunRoomNode(this.ctx.run);
-      if (!this.ctx.world.encounter.locked) {
-        prevNode.cleared = true;
-      }
-      prevNode.brokenObstacleIds = this.ctx.world.destructibles
-        .filter((d) => d.broken)
-        .map((d) => d.id);
-    }
-
-    this.ctx.run.inHub = false;
-    const dungeon = getActiveDungeon(this.ctx.run);
-    const targetNode = dungeon.rooms[targetRoomId] ?? dungeon.rooms[dungeon.startRoomId];
-    this.ctx.run.currentRoomId = targetNode.id;
-    markRoomVisitedAndRevealNeighbors(dungeon, targetNode.id);
-
-    const spawnOverride = entrySide
-      ? getDoorSpawnPosition(targetNode.template, entrySide)
-      : targetNode.template.playerSpawn;
-
-    this.ctx.currentRoom = targetNode.template;
-    switchWorldRoom(this.ctx.world, targetNode.template, TRAINING_DUMMIES, Math.random, {
-      preserveVitals: true,
-      spawnOverride,
-      alreadyCleared: targetNode.cleared,
-      spawnDelaySec: 0.45,
-      brokenObstacleIds: targetNode.brokenObstacleIds,
-    });
-    this.rebuildVisualsForCurrentWorld();
-    this.ctx.lastAimAngle = this.ctx.world.player.facingAngle;
-    this.ctx.cameraRig.snapToPlayer(this.ctx.world.player.x, this.ctx.world.player.z);
-    if (this.ctx.world.encounter.locked) {
-      this.ctx.sfx.playGateSlam(true);
-    }
-    this.syncAllVisuals(1, 0.016);
-  }
-
-  private enterHubImmediate(afterDungeon: 1 | 2): void {
-    if (!this.ctx.inSandboxRoom && !this.ctx.run.inHub) {
-      const prevNode = getCurrentRunRoomNode(this.ctx.run);
-      if (!this.ctx.world.encounter.locked) {
-        prevNode.cleared = true;
-      }
-    }
-    const nextDungeon = Math.min(3, afterDungeon + 1) as 1 | 2 | 3;
-    this.ctx.run.currentDungeonIndex = nextDungeon;
-    this.ctx.run.inHub = true;
-    this.ctx.run.hubNode = createHubNode(this.ctx.run.biomeId, this.ctx.run.seedNum, afterDungeon);
-    this.ctx.run.currentRoomId = this.ctx.run.hubNode.id;
-
-    this.ctx.currentRoom = this.ctx.run.hubNode.template;
-    switchWorldRoom(this.ctx.world, this.ctx.currentRoom, TRAINING_DUMMIES, Math.random, {
-      preserveVitals: true,
-      alreadyCleared: true,
-    });
-    this.rebuildVisualsForCurrentWorld();
-    this.ctx.lastAimAngle = this.ctx.world.player.facingAngle;
-    this.ctx.cameraRig.snapToPlayer(this.ctx.world.player.x, this.ctx.world.player.z);
-    this.syncAllVisuals(1, 0.016);
+    buyShopItem(this.ctx, index);
   }
 
   public spawnDebugWave(archetypeId: EnemyArchetypeId, count: number): void {
-    const res = simSpawnDebugWave(this.ctx.world, this.ctx.currentRoom, archetypeId, count);
-    if (res.lockedChanged) {
-      this.ctx.roomVisual.setGatesLocked(true);
-      this.ctx.sfx.playGateSlam(true);
-    }
-    if (res.poofs.length > 0) {
-      this.ctx.sfx.playEnemySpawnPoof();
-    }
-    this.emitHudSnapshot();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    spawnDebugWave(this.ctx, archetypeId, count);
   }
 
   public retryArena(): void {
-    if (this.ctx.currentRoom.isBossArena && !this.ctx.inSandboxRoom) {
-      this.enterRunRoomImmediate(this.ctx.run.currentRoomId);
-      this.ctx.world.player.hp = this.ctx.world.player.maxHp;
-      this.ctx.world.player.armor = this.ctx.world.player.maxArmor;
-      this.ctx.world.player.energy = this.ctx.world.player.maxEnergy;
-      this.setMode('playing');
-      return;
-    }
-    this.resetRun();
-    this.ctx.cameraRig.snapToPlayer(this.ctx.world.player.x, this.ctx.world.player.z);
-    this.setMode('playing');
+    retryArena(this.ctx);
   }
 
   public advanceToNextLevel(): void {
-    if (this.ctx.run.levelIndex >= LEVEL_ORDER.length) {
-      this.enterLobby();
-      return;
-    }
-    const p = this.ctx.world.player;
-    const savedHp = p.hp;
-    const savedArmor = p.armor;
-    const savedWeapons: [string | null, string | null] = [p.weaponSlots[0], p.weaponSlots[1]];
-    const savedSlotIdx = p.activeSlotIndex;
-    const savedCoins = p.coins;
-    const savedDashCd = p.dashCooldownTimer;
-    const savedQCd = p.skillQCooldown;
-    const savedECd = p.skillECooldown;
-
-    this.ctx.levelCompleteOpen = false;
-    this.ctx.inSandboxRoom = false;
-    this.ctx.fullMapOpen = false;
-    this.ctx.run = generateRunState(this.ctx.seedStr, this.ctx.run.levelIndex + 1);
-    const startId = this.ctx.run.dungeons[0].startRoomId;
-    this.enterRunRoomImmediate(startId);
-
-    const np = this.ctx.world.player;
-    np.hp = Math.min(np.maxHp, Math.max(1, savedHp + 2));
-    np.armor = Math.max(np.maxArmor, savedArmor);
-    np.energy = np.maxEnergy;
-    np.weaponSlots[0] = savedWeapons[0];
-    np.weaponSlots[1] = savedWeapons[1];
-    np.activeSlotIndex = savedSlotIdx;
-    np.coins = savedCoins;
-    np.dashCooldownTimer = savedDashCd;
-    np.skillQCooldown = savedQCd;
-    np.skillECooldown = savedECd;
-    this.setMode('playing');
-    this.emitHudSnapshot();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    advanceToNextLevel(this.ctx);
   }
 
   public jumpToLevel(levelNumber: number, toBossRoom = false): void {
-    const clamped = Math.max(1, Math.min(LEVEL_ORDER.length, levelNumber));
-    this.ctx.levelCompleteOpen = false;
-    this.ctx.inSandboxRoom = false;
-    this.ctx.fullMapOpen = false;
-    this.ctx.run = generateRunState(this.ctx.seedStr, clamped);
-    if (toBossRoom) {
-      this.ctx.run.currentDungeonIndex = 3;
-      this.ctx.run.inHub = false;
-      this.ctx.run.bossGateOpenedByDebug = true;
-      const d3 = this.ctx.run.dungeons[2];
-      d3.rooms[d3.finalRoomId].revealed = true;
-      this.enterRunRoomImmediate(d3.finalRoomId);
-    } else {
-      this.enterRunRoomImmediate(this.ctx.run.dungeons[0].startRoomId);
-    }
-    this.setMode('playing');
-    this.emitHudSnapshot();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    jumpToLevel(this.ctx, levelNumber, toBossRoom);
   }
 
   public debugForceBossPhase(phase: 2 | 3): void {
-    forceBossPhase(this.ctx.world, phase);
-    this.ctx.roomVisual.syncHazards(this.ctx.world.hazards, this.ctx.time.elapsedReal);
-    syncUnifiedTelegraphs(this.ctx);
-    this.emitHudSnapshot();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    debugForceBossPhase(this.ctx, phase);
   }
 
   public debugTriggerBossBreak(): void {
-    triggerBossBreak(this.ctx.world);
-    this.ctx.vfxManager.trigger(
-      EVENT_TO_VFX.bossLifecycle.posture_break,
-      this.ctx.world.boss?.x ?? 0,
-      0,
-      this.ctx.world.boss?.z ?? 0,
-      0,
-      0xffe066,
-      1.0,
-      false,
-      'DEBUG_BOSS_BREAK'
-    );
-    this.emitHudSnapshot();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    debugTriggerBossBreak(this.ctx);
   }
 
   public debugKillBoss(): void {
-    killBossDebug(this.ctx.world);
-    this.emitHudSnapshot();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    debugKillBoss(this.ctx);
   }
 
   public debugSpawnBossInArena(bossId?: string): void {
-    if (this.ctx.currentRoom.id !== 'moss_combat_arena') {
-      this.switchRoom('moss_combat_arena');
-    }
-    spawnBossInWorld(this.ctx.world, this.ctx.currentRoom, bossId ?? this.ctx.run.bossId ?? 'bramble_warden');
-    this.ctx.roomVisual.setGatesLocked(true);
-    this.emitHudSnapshot();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    debugSpawnBossInArena(this.ctx, bossId);
   }
 
   public returnToTrainingCourtyard(): void {
-    this.switchRoom(PHASE1_TEST_ROOM.id);
+    returnToTrainingCourtyard(this.ctx);
   }
 
   public restartRun(newSeed?: string): void {
-    if (newSeed && newSeed.trim().length > 0) {
-      this.ctx.seedStr = newSeed.trim();
-      this.ctx.seedNum = hashStringSeed(this.ctx.seedStr);
-    }
-    this.resetRun();
-    this.ctx.cameraRig.snapToPlayer(this.ctx.world.player.x, this.ctx.world.player.z);
-    this.setMode('playing');
+    restartRun(this.ctx, newSeed);
   }
 
   public returnToTitle(): void {
@@ -846,33 +593,11 @@ export class GameEngine {
   }
 
   public togglePause(): void {
-    if (this.ctx.mode === 'playing') this.setMode('paused');
-    else if (this.ctx.mode === 'paused') this.setMode('playing');
+    togglePause(this.ctx);
   }
 
   private rebuildVisualsForCurrentWorld(): void {
     rebuildVisualsForCurrentWorld(this.ctx);
-  }
-
-  private resetRun(): void {
-    this.ctx.run = generateRunState(this.ctx.seedStr, 1);
-    this.ctx.inSandboxRoom = false;
-    this.ctx.levelCompleteOpen = false;
-    this.ctx.shopModalOpen = false;
-    this.ctx.wipePhase = 'none';
-    this.ctx.wipeTimer = 0;
-    this.ctx.pendingTransition = null;
-    const startNode = getCurrentRunRoomNode(this.ctx.run);
-    this.ctx.currentRoom = startNode.template;
-    this.ctx.world = createSimulationWorld(this.ctx.currentRoom, this.ctx.selectedCharacterId);
-    this.rebuildVisualsForCurrentWorld();
-    this.ctx.lastAimAngle = this.ctx.world.player.facingAngle;
-    this.ctx.time.accumulator = 0;
-    this.ctx.time.slowMoTimer = 0;
-    this.ctx.time.slowMoScale = 1.0;
-    this.ctx.shake.trauma = 0;
-    this.ctx.shake.fovKickDeg = 0;
-    this.syncAllVisuals(1, 0.016);
   }
 
   private syncAllVisuals(alpha: number, realDt: number): void {
@@ -1088,21 +813,21 @@ export class GameEngine {
     if (this.ctx.mode === 'lobby' && inputSnap.interactJustPressed && !findNearestPickup(this.ctx)) {
       handleLobbyInteract(this.ctx);
     } else if (!this.ctx.inSandboxRoom && this.ctx.mode === 'playing' && inputSnap.interactJustPressed && !findNearestPickup(this.ctx)) {
-      this.handleRoomSpecialInteract();
+      handleRoomSpecialInteract(this.ctx);
     }
 
     // Lobby north portal -> Start Run with 300ms wipe
     if (this.ctx.mode === 'lobby' && this.ctx.wipePhase === 'none') {
       if (player.z <= -this.ctx.currentRoom.halfDepth + 1.45 && Math.abs(player.x) <= 1.9) {
-        this.beginWipeTransition(() => {
-          this.startRunFromLobby();
+        beginWipeTransition(this.ctx, () => {
+          startRunFromLobby(this.ctx);
         });
       }
     }
 
     // Check doorway & portal transitions when room is unlocked
     if (this.ctx.mode === 'playing' && !this.ctx.inSandboxRoom && !this.ctx.world.encounter.locked && this.ctx.wipePhase === 'none') {
-      this.checkDoorwayOrPortalTrigger();
+      checkDoorwayOrPortalTrigger(this.ctx);
     }
 
     const curNearest = findNearestPickup(this.ctx)?.id ?? null;
@@ -1160,156 +885,6 @@ export class GameEngine {
       }
     }
   };
-
-  private checkDoorwayOrPortalTrigger(): void {
-    const p = this.ctx.world.player;
-    const room = this.ctx.currentRoom;
-
-    if (this.ctx.run.inHub) {
-      // North portal enters next dungeon
-      if (p.z <= -room.halfDepth + 1.45 && Math.abs(p.x) <= 1.8) {
-        this.beginWipeTransition(() => {
-          this.ctx.run.inHub = false;
-          const dungeon = getActiveDungeon(this.ctx.run);
-          this.enterRunRoomImmediate(dungeon.startRoomId);
-        });
-      }
-      return;
-    }
-
-    const node = getCurrentRunRoomNode(this.ctx.run);
-
-    // Exit portal in cleared Dungeon 1/2 final rooms leads to Hub; Boss room leads to Level Complete
-    if (room.hasExitPortal && Math.hypot(p.x, p.z) <= 1.25) {
-      if (room.isBossArena) {
-        this.ctx.levelCompleteOpen = true;
-        this.ctx.input.clearHeld();
-        this.emitHudSnapshot();
-        return;
-      }
-      const afterDungeon = this.ctx.run.currentDungeonIndex === 1 ? 1 : 2;
-      this.beginWipeTransition(() => {
-        this.enterHubImmediate(afterDungeon);
-      });
-      return;
-    }
-
-    for (const d of room.doorways) {
-      const halfDoor = d.width * 0.44;
-      let hit = false;
-      if (d.side === 'north' && p.z <= -room.halfDepth + 1.05 && Math.abs(p.x) <= halfDoor) hit = true;
-      else if (d.side === 'south' && p.z >= room.halfDepth - 1.05 && Math.abs(p.x) <= halfDoor) hit = true;
-      else if (d.side === 'east' && p.x >= room.halfWidth - 1.05 && Math.abs(p.z) <= halfDoor) hit = true;
-      else if (d.side === 'west' && p.x <= -room.halfWidth + 1.05 && Math.abs(p.z) <= halfDoor) hit = true;
-
-      if (hit) {
-        const targetId = node.doors[d.side];
-        if (targetId) {
-          const dungeon = getActiveDungeon(this.ctx.run);
-          const targetNode = dungeon.rooms[targetId];
-          if (targetNode?.roomType === 'boss' && isDungeonBossGateLocked(this.ctx.run)) {
-            this.ctx.bossGateWarningTimer = 2.0;
-            this.emitHudSnapshot();
-            return;
-          }
-          const entrySide = getOppositeDoor(d.side);
-          this.beginWipeTransition(() => {
-            this.enterRunRoomImmediate(targetId, entrySide);
-          });
-          return;
-        }
-      }
-    }
-  }
-
-  private handleRoomSpecialInteract(): void {
-    const p = this.ctx.world.player;
-    const node = getCurrentRunRoomNode(this.ctx.run);
-    const rt = this.ctx.currentRoom.roomType;
-
-    if (rt === 'treasure' && !node.chestOpened && Math.hypot(p.x, p.z + 0.5) <= 2.6) {
-      node.chestOpened = true;
-      const wid = RACK_WEAPON_IDS[node.roomSeed % RACK_WEAPON_IDS.length];
-      this.ctx.world.weaponPickups.push({
-        id: `tres_wep_${node.id}`,
-        weaponId: wid,
-        x: 0,
-        z: 1.5,
-      });
-      for (let i = 0; i < 3; i++) {
-        this.ctx.world.pickups.push({
-          id: `drop_${this.ctx.world.nextPickupId++}`,
-          kind: 'coin',
-          x: (i - 1) * 1.1,
-          z: 0.9,
-          vx: (i - 1) * 2.5,
-          vz: 2.5,
-          ageSec: 0,
-          magnetized: false,
-        });
-      }
-      this.ctx.sfx.playRoomClearFanfare();
-      this.ctx.vfxManager.trigger(
-        EVENT_TO_VFX.room.pickup,
-        0,
-        0.5,
-        -0.5,
-        0,
-        0xffe066,
-        1.3,
-        false,
-        'CHEST_OPEN'
-      );
-      this.ctx.combatVfx.spawnDamageNumber({
-        x: 0,
-        y: 1.8,
-        z: -0.5,
-        text: 'Treasure!',
-        color: '#FFE066',
-        scale: 1.35,
-      });
-      this.emitHudSnapshot();
-      return;
-    }
-
-    const healZ = rt === 'hub' ? -4.5 : -0.5;
-    if ((rt === 'heal' || rt === 'hub') && !node.healUsed && Math.hypot(p.x, p.z - healZ) <= 2.6) {
-      node.healUsed = true;
-      p.hp = p.maxHp;
-      p.armor = p.maxArmor;
-      p.energy = p.maxEnergy;
-      this.ctx.sfx.playPickup('heal_orb');
-      this.ctx.vfxManager.trigger(
-        EVENT_TO_VFX.room.pickup,
-        0,
-        0.5,
-        healZ,
-        0,
-        0x56ff8c,
-        1.3,
-        false,
-        'HEAL_SPRING'
-      );
-      this.ctx.combatVfx.spawnDamageNumber({
-        x: p.x,
-        y: 1.9,
-        z: p.z,
-        text: 'Full Restore!',
-        color: '#56FF8C',
-        scale: 1.3,
-      });
-      this.emitHudSnapshot();
-      return;
-    }
-
-    const shopX = rt === 'hub' ? -5.5 : 0;
-    const shopZ = rt === 'hub' ? -1.5 : -1.8;
-    if ((rt === 'shop' || rt === 'hub') && Math.hypot(p.x - shopX, p.z - shopZ) <= 2.8) {
-      this.ctx.shopModalOpen = true;
-      this.ctx.input.clearHeld();
-      this.emitHudSnapshot();
-    }
-  }
 
   private emitHudSnapshot(): void {
     emitHudSnapshot(this.ctx);
@@ -1458,42 +1033,15 @@ export class GameEngine {
   }
 
   public debugBreakBossOrbiters(): void {
-    if (this.ctx.world.boss) {
-      for (const orb of this.ctx.world.boss.orbiters) orb.hp = 0;
-    }
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    debugBreakBossOrbiters(this.ctx);
   }
 
   public debugToggleHazards(): void {
-    this.ctx.hazardsEnabledDebug = !this.ctx.hazardsEnabledDebug;
-    if (!this.ctx.hazardsEnabledDebug) {
-      this.ctx.world.hazards = [];
-    } else {
-      this.ctx.world.hazards = (this.ctx.currentRoom.hazards ?? []).map((h, i) => ({
-        id: h.id,
-        kind: h.kind,
-        x: h.x,
-        z: h.z,
-        radius: h.radius,
-        phase:
-          h.kind === 'thorn_vines' || h.kind === 'spike_floor' || h.kind === 'collapsing_tile'
-            ? 'dormant'
-            : 'active',
-        timer: h.kind === 'thorn_vines' || h.kind === 'spike_floor' ? 1.2 + (i % 3) * 0.45 : 0,
-      }));
-    }
-    this.emitHudSnapshot();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    debugToggleHazards(this.ctx);
   }
 
   public debugTriggerCollapseTiles(): void {
-    for (const h of this.ctx.world.hazards) {
-      if (h.kind === 'collapsing_tile' && h.phase === 'dormant') {
-        h.phase = 'telegraph';
-        h.timer = 0.75;
-      }
-    }
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    debugTriggerCollapseTiles(this.ctx);
   }
 
   public updatePerfOptions(patch: Partial<PerfOptions>): void {

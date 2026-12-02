@@ -8,13 +8,13 @@ import { WEAPONS } from '../../data/weapons';
 import { getActiveWeaponId } from '../../game/simulation';
 import {
   getActiveDungeon,
-  getCurrentRunRoomNode,
   isDungeonBossGateLocked,
 } from '../../systems/dungeon';
 import type { RunHudInfo } from '../../ui/Minimap';
 import type { VfxLabSnapshot } from '../../ui/VfxLabOverlay';
 import { findNearestPickup, type EngineContext } from '../context';
 import { getLobbyInteractPrompt } from '../modes/lobby';
+import { getRunInteractPrompt, getShopItems } from '../modes/run';
 import type { BossHudView, LobbyLabelView } from '../types';
 
 export function buildLobbyLabels(ctx: EngineContext): LobbyLabelView[] {
@@ -53,39 +53,10 @@ export function getInteractPrompt(ctx: EngineContext): string | null {
   if (ctx.bossGateWarningTimer > 0) {
     return 'Boss gate locked — reveal the Boss Room on your minimap first!';
   }
-  const p = ctx.world.player;
   if (ctx.mode === 'lobby') {
     return getLobbyInteractPrompt(ctx);
   }
-  if (ctx.inSandboxRoom) return null;
-  const node = getCurrentRunRoomNode(ctx.run);
-  const rt = ctx.currentRoom.roomType;
-  if (rt === 'treasure' && !node.chestOpened && Math.hypot(p.x, p.z + 0.5) <= 2.6) {
-    return 'R · Open Treasure Chest';
-  }
-  const healZ = rt === 'hub' ? -4.5 : -0.5;
-  if ((rt === 'heal' || rt === 'hub') && !node.healUsed && Math.hypot(p.x, p.z - healZ) <= 2.6) {
-    return 'R · Drink from Healing Spring';
-  }
-  const shopX = rt === 'hub' ? -5.5 : 0;
-  const shopZ = rt === 'hub' ? -1.5 : -1.8;
-  if ((rt === 'shop' || rt === 'hub') && Math.hypot(p.x - shopX, p.z - shopZ) <= 2.8) {
-    return 'R · Browse Peddler Shop';
-  }
-  return null;
-}
-
-export function getShopItems(
-  ctx: EngineContext
-): { index: number; name: string; cost: number; desc: string; bought: boolean }[] {
-  if (ctx.inSandboxRoom) return [];
-  const node = getCurrentRunRoomNode(ctx.run);
-  const bought = node.shopPurchasedIndices;
-  return [
-    { index: 0, name: 'Heart Vessel', cost: 20, desc: '+1 Max Hp & +1 Hp', bought: bought.includes(0) },
-    { index: 1, name: 'Iron Plate', cost: 12, desc: '+1 Armor', bought: bought.includes(1) },
-    { index: 2, name: 'Mystery Armament', cost: 25, desc: 'Drops a random weapon', bought: bought.includes(2) },
-  ];
+  return getRunInteractPrompt(ctx);
 }
 
 export function buildBossHudView(ctx: EngineContext): BossHudView | null {
