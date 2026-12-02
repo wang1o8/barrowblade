@@ -1,4 +1,5 @@
-import { WEAPONS } from '../../data/weapons';
+import '../../content';
+import { getWeapon } from '../../content/registry';
 import { SWAP_ANIM_DURATION_SEC } from '../constants';
 import type {
   PlayerSimState,
@@ -46,7 +47,7 @@ export function tryPickupWeapon(
   pickupId: string,
   weaponId: string
 ): { equipped: boolean; openedCompare: boolean } {
-  if (weaponId === 'bare_hands' || !WEAPONS[weaponId]) {
+  if (weaponId === 'bare_hands' || !getWeapon(weaponId)) {
     return { equipped: false, openedCompare: false };
   }
   const p = world.player;

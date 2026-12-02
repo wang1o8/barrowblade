@@ -1,27 +1,23 @@
-import { createSeededRng, hashStringSeed } from '../core/math';
-import { BIOME_ORDER, BIOME_PACKS, type BiomeId } from '../data/biomes';
-import { getLevelSpec, type LevelScalingSpec } from '../data/levels';
+import '../content';
 import {
-  COMBAT_ARENA_ROOM,
-  DUNGEON_BOSS_TEMPLATE,
-  DUNGEON_COMBAT_CORRIDOR_TEMPLATE,
-  DUNGEON_COMBAT_OPEN_TEMPLATE,
-  DUNGEON_COMBAT_PILLARS_TEMPLATE,
-  DUNGEON_COMBAT_PIT_RING_TEMPLATE,
-  DUNGEON_COMBAT_SPLIT_LEDGE_TEMPLATE,
-  DUNGEON_HEAL_TEMPLATE,
-  DUNGEON_HUB_TEMPLATE,
-  DUNGEON_SECRET_TEMPLATE,
-  DUNGEON_SHOP_TEMPLATE,
-  DUNGEON_START_TEMPLATE,
-  DUNGEON_TREASURE_TEMPLATE,
-  VOLCANO_ISLAND_RING_TEMPLATE,
-  VOLCANO_LAVA_RIVER_TEMPLATE,
-  type CircleObstacle,
-  type DoorSide,
-  type DoorwayDef,
-  type RoomTemplate,
-  type RoomType,
+  getBiome,
+  getBoss,
+  getHazard,
+  getLevelSpecs,
+  getRoom,
+  listBiomes,
+  listRooms,
+  requireRoom,
+} from '../content/registry';
+import { createSeededRng, hashStringSeed } from '../core/math';
+import type { BiomeId } from '../data/biomes';
+import { getLevelSpec, type LevelScalingSpec } from '../data/levels';
+import type {
+  CircleObstacle,
+  DoorSide,
+  DoorwayDef,
+  RoomTemplate,
+  RoomType,
 } from '../data/rooms';
 import { isPointSafeInRoom } from './combat/dash';
 
@@ -147,17 +143,18 @@ export function getDoorSpawnPosition(
   return { x, z, facingAngle: getDoorFacingAngle(entrySide) };
 }
 
+const BASE_ROOM_TEMPLATE_IDS: Partial<Record<RoomType, string>> = {
+  start: 'dungeon_start_moss',
+  boss: 'dungeon_boss_antechamber',
+  hub: 'dungeon_hub_sanctuary',
+  treasure: 'dungeon_treasure_vault',
+  shop: 'dungeon_shop_peddler',
+  heal: 'dungeon_heal_spring',
+  secret: 'dungeon_secret_alcove',
+};
+
 function getCombatTemplatesPool(): RoomTemplate[] {
-  return [
-    DUNGEON_COMBAT_OPEN_TEMPLATE,
-    DUNGEON_COMBAT_PILLARS_TEMPLATE,
-    DUNGEON_COMBAT_CORRIDOR_TEMPLATE,
-    DUNGEON_COMBAT_SPLIT_LEDGE_TEMPLATE,
-    DUNGEON_COMBAT_PIT_RING_TEMPLATE,
-    VOLCANO_LAVA_RIVER_TEMPLATE,
-    VOLCANO_ISLAND_RING_TEMPLATE,
-    COMBAT_ARENA_ROOM,
-  ];
+  return listRooms().filter((r) => Boolean(r.isCombatRoom));
 }
 
 function materializeRoomTemplate(
@@ -172,24 +169,14 @@ function materializeRoomTemplate(
   rng: () => number,
   waveCountOverride?: number
 ): RoomTemplate {
+  const biomeDef = getBiome(biomeId);
   let base: RoomTemplate;
-  if (roomType === 'start') {
-    base = DUNGEON_START_TEMPLATE;
-  } else if (roomType === 'boss') {
-    base = DUNGEON_BOSS_TEMPLATE;
-  } else if (roomType === 'hub') {
-    base = DUNGEON_HUB_TEMPLATE;
-  } else if (roomType === 'treasure') {
-    base = DUNGEON_TREASURE_TEMPLATE;
-  } else if (roomType === 'shop') {
-    base = DUNGEON_SHOP_TEMPLATE;
-  } else if (roomType === 'heal') {
-    base = DUNGEON_HEAL_TEMPLATE;
-  } else if (roomType === 'secret') {
-    base = DUNGEON_SECRET_TEMPLATE;
+  const fixedTemplateId = BASE_ROOM_TEMPLATE_IDS[roomType];
+  if (fixedTemplateId) {
+    base = requireRoom(fixedTemplateId);
   } else {
     const pool = getCombatTemplatesPool();
-    const packLayouts = BIOME_PACKS[biomeId]?.extraRoomLayouts;
+    const packLayouts = biomeDef?.rooms;
     const filtered =
       packLayouts && packLayouts.length > 0
         ? pool.filter((t) => packLayouts.includes(t.id))
@@ -200,6 +187,7 @@ function materializeRoomTemplate(
 
   const doorways: DoorwayDef[] = [];
   const extraObstacles: CircleObstacle[] = [];
+  const secretWallKind = biomeDef?.dungeonRules?.secretWallKind ?? 'crate_cluster';
   for (const dir of CARDINAL_DIRS) {
     const targetId = doors[dir.side];
     if (!targetId) continue;
@@ -216,7 +204,7 @@ function materializeRoomTemplate(
       const wz = dir.side === 'south' ? base.halfDepth - 0.85 : dir.side === 'north' ? -base.halfDepth + 0.85 : 0;
       extraObstacles.push({
         id: `secret_wall_${dir.side}`,
-        kind: biomeId === 'crypt_catacombs' ? 'coffin' : 'crate_cluster',
+        kind: secretWallKind,
         x: wx,
         z: wz,
         radius: 1.05,
@@ -231,111 +219,32 @@ function materializeRoomTemplate(
     extraObstacles.length > 0 ? [...base.obstacles, ...extraObstacles] : [...base.obstacles];
   let finalHazards = base.hazards ? [...base.hazards] : [];
 
-  if (biomeId === 'crypt_catacombs') {
-    finalObstacles = finalObstacles.map((o, idx) => {
-      if (o.id.startsWith('secret_wall_')) return o;
-      if (o.kind === 'brazier') return { ...o, kind: 'candelabra' as const };
-      if (o.kind === 'crate_cluster') {
-        return { ...o, kind: idx % 2 === 0 ? ('coffin' as const) : ('bone_pile' as const) };
-      }
-      if (o.kind === 'pillar' && idx % 3 === 1 && roomType !== 'boss') {
-        return { ...o, kind: 'tombstone' as const, height: 1.8 };
-      }
-      return o;
-    });
-    if (roomType === 'combat' || roomType === 'elite') {
-      finalObstacles.push(
-        {
-          id: `${id}_grave_mound_1`,
-          kind: 'grave_mound',
-          x: -base.halfWidth + 3.2,
-          z: -base.halfDepth + 3.2,
-          radius: 0.95,
-          height: 0.85,
-          destructible: true,
-          hp: 40,
-        },
-        {
-          id: `${id}_cobweb_nw`,
-          kind: 'cobweb',
-          x: -base.halfWidth + 1.1,
-          z: -base.halfDepth + 1.1,
-          radius: 0.65,
-          height: 2.0,
-        }
-      );
-    } else if (roomType === 'boss') {
-      finalObstacles.push(
-        {
-          id: `${id}_grave_mound_w`,
-          kind: 'grave_mound',
-          x: -base.halfWidth + 3.0,
-          z: -2.5,
-          radius: 0.95,
-          height: 0.85,
-          destructible: true,
-          hp: 45,
-        },
-        {
-          id: `${id}_grave_mound_e`,
-          kind: 'grave_mound',
-          x: base.halfWidth - 3.0,
-          z: -2.5,
-          radius: 0.95,
-          height: 0.85,
-          destructible: true,
-          hp: 45,
-        }
-      );
-    }
-
-    finalHazards = finalHazards.map((h, idx) => {
-      if (h.kind === 'thorn_vines' || h.kind === 'bog_water') {
-        return { ...h, kind: 'spike_floor' as const };
-      }
-      if (h.kind === 'poison_spore') {
-        return { ...h, kind: idx % 2 === 0 ? ('collapsing_tile' as const) : ('spike_floor' as const) };
-      }
-      return h;
-    });
-    if ((roomType === 'combat' || roomType === 'elite') && finalHazards.length === 0) {
-      finalHazards.push(
-        { id: `${id}_crypt_spike_1`, kind: 'spike_floor', x: -3.2, z: 0, radius: 1.45 },
-        { id: `${id}_crypt_collapse_1`, kind: 'collapsing_tile', x: 3.2, z: 0, radius: 1.35 }
-      );
-    }
-  } else if (biomeId === 'volcano_forge') {
-    finalObstacles = finalObstacles.map((o, idx) => {
-      if (o.id.startsWith('secret_wall_')) return o;
-      if (o.kind === 'crate_cluster') {
-        return { ...o, kind: idx % 2 === 0 ? ('forge_anvil' as const) : ('slag_pile' as const) };
-      }
-      if (o.kind === 'pillar' && roomType !== 'boss') {
-        return { ...o, kind: idx % 3 === 1 ? ('obsidian_shard' as const) : ('basalt_column' as const) };
-      }
-      return o;
-    });
-    if (roomType === 'combat' || roomType === 'elite') {
-      finalObstacles.push({
-        id: `${id}_chain_nw`,
-        kind: 'hanging_chain',
-        x: -base.halfWidth + 1.2,
-        z: -base.halfDepth + 1.2,
-        radius: 0.55,
-        height: 2.8,
-      });
-    }
-    finalHazards = finalHazards.map((h) => {
-      if (h.kind === 'bog_water') return { ...h, kind: 'lava_pool' as const };
-      if (h.kind === 'poison_spore' || h.kind === 'thorn_vines') return { ...h, kind: 'geyser' as const };
-      return h;
-    });
-    if ((roomType === 'combat' || roomType === 'elite') && finalHazards.length === 0) {
-      finalHazards.push(
-        { id: `${id}_volc_lava_1`, kind: 'lava_pool', x: -4.2, z: -2.6, radius: 1.55 },
-        { id: `${id}_volc_geyser_1`, kind: 'geyser', x: 3.8, z: 2.4, radius: 1.3 }
-      );
-    }
+  const rules = biomeDef?.dungeonRules;
+  if (rules?.remapObstacle) {
+    finalObstacles = finalObstacles.map((o, idx) => rules.remapObstacle!(o, idx, roomType));
+  }
+  if (rules?.extraObstacles) {
+    finalObstacles.push(
+      ...rules.extraObstacles({
+        id,
+        roomType,
+        halfWidth: base.halfWidth,
+        halfDepth: base.halfDepth,
+      })
+    );
+  }
+  if (rules?.remapHazard) {
+    finalHazards = finalHazards.map((h, idx) => rules.remapHazard!(h, idx));
+  }
+  if (finalHazards.length === 0 && rules?.fallbackCombatHazards) {
+    finalHazards.push(
+      ...rules.fallbackCombatHazards({
+        id,
+        roomType,
+        halfWidth: base.halfWidth,
+        halfDepth: base.halfDepth,
+      })
+    );
   }
 
   const defaultWaves =
@@ -343,13 +252,10 @@ function materializeRoomTemplate(
   const waveCount = waveCountOverride ?? defaultWaves;
   const isCombat = (roomType === 'combat' || roomType === 'elite' || roomType === 'start') && waveCount > 0;
   const bossTitle =
-    biomeId === 'volcano_forge'
-      ? 'Forge Titan'
-      : biomeId === 'crypt_catacombs'
-      ? 'Bone Regent'
-      : biomeId === 'mossy_forest'
-      ? 'Bramble Throne'
-      : BIOME_PACKS[biomeId]?.name ?? 'Boss Chamber';
+    biomeDef?.bossTitle ??
+    (biomeDef ? getBoss(biomeDef.bossId)?.name : undefined) ??
+    biomeDef?.name ??
+    'Boss Chamber';
   const titleMap: Partial<Record<RoomType, string>> = {
     start: `D${dungeonIndex} · Entrance`,
     combat: isFinal ? `D${dungeonIndex} · Exit Chamber` : `D${dungeonIndex} · ${base.name}`,
@@ -401,12 +307,10 @@ export function validateSafePathBetweenDoors(
       if (Math.hypot(wx - o.x, wz - o.z) < o.radius + 0.35) return true;
     }
     for (const h of room.hazards ?? []) {
+      const hDef = getHazard(h.kind);
       const isPitLike =
-        h.kind === 'pit' ||
-        h.kind === 'lava' ||
-        h.kind === 'lava_pool' ||
-        (h.kind === 'collapsing_tile' && collapsedHazardIds?.has(h.id)) ||
-        (h.kind === 'crumbling_bridge' && collapsedHazardIds?.has(h.id));
+        Boolean(hDef?.isPitLikeForPathing) ||
+        (Boolean(hDef?.blocksPathWhenCollapsed) && Boolean(collapsedHazardIds?.has(h.id)));
       if (isPitLike && Math.hypot(wx - h.x, wz - h.z) < h.radius * 0.85) return true;
     }
     return false;
@@ -601,7 +505,7 @@ export function generateDungeonGraph(
   const rooms: Record<string, DungeonRoomNode> = {};
   const roomOrder: string[] = [];
 
-  const avgWaveBonus = BIOME_PACKS[biomeId]?.scaling.avgWaveBonus ?? 0;
+  const avgWaveBonus = getBiome(biomeId)?.scaling?.avgWaveBonus ?? 0;
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i];
     const roomSeed = (dungeonSeed ^ Math.imul(i + 1, 0x85ebca6b)) >>> 0;
@@ -681,10 +585,14 @@ export function markRoomVisitedAndRevealNeighbors(
   }
 }
 
-export function createHubNode(biomeId: BiomeId, seedNum: number, afterDungeon: 1 | 2): DungeonRoomNode {
+export function createHubNode(
+  biomeId: BiomeId,
+  seedNum: number,
+  afterDungeon: number
+): DungeonRoomNode {
   const id = `hub_after_d${afterDungeon}`;
   const template: RoomTemplate = {
-    ...DUNGEON_HUB_TEMPLATE,
+    ...requireRoom('dungeon_hub_sanctuary'),
     id,
     name: `Wayfarer Sanctuary (After D${afterDungeon})`,
     biomeId,
@@ -717,9 +625,14 @@ export function createHubNode(biomeId: BiomeId, seedNum: number, afterDungeon: 1
 
 export function generateRunState(seedStr: string, levelIndex = 1): RunState {
   const seedNum = hashStringSeed(seedStr);
+  const allBiomes = listBiomes();
+  const levels = getLevelSpecs();
   const levelSpec = getLevelSpec(levelIndex - 1);
-  const biomeId = levelSpec.biomeId ?? BIOME_ORDER[(levelIndex - 1) % BIOME_ORDER.length];
-  const pack = BIOME_PACKS[biomeId];
+  const biomeId =
+    levelSpec?.biomeId ??
+    levels[(levelIndex - 1) % Math.max(1, levels.length)]?.biomeId ??
+    allBiomes[(levelIndex - 1) % allBiomes.length].id;
+  const biome = getBiome(biomeId);
   const d1 = generateDungeonGraph(seedNum, biomeId, 1);
   const d2 = generateDungeonGraph(seedNum, biomeId, 2);
   const d3 = generateDungeonGraph(seedNum, biomeId, 3);
@@ -730,8 +643,8 @@ export function generateRunState(seedStr: string, levelIndex = 1): RunState {
     seedNum,
     levelIndex,
     biomeId,
-    bossId: pack?.bossId ?? levelSpec.bossId,
-    scaling: pack?.scaling ?? levelSpec.scaling,
+    bossId: biome?.bossId ?? levelSpec.bossId,
+    scaling: biome?.scaling ?? levelSpec.scaling,
     currentDungeonIndex: 1,
     inHub: false,
     dungeons: [d1, d2, d3],

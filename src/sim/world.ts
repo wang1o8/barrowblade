@@ -1,5 +1,7 @@
+import '../content';
+import { listDummies } from '../content/registry';
 import { DEFAULT_CHARACTER_ID } from '../data/characters';
-import { TRAINING_DUMMIES, type DummyDefinition } from '../data/dummies';
+import type { DummyDefinition } from '../data/dummies';
 import type { RoomTemplate } from '../data/rooms';
 import {
   MAX_ATTACK_TOKENS,
@@ -21,7 +23,7 @@ import type { SimulationWorld, SwitchRoomOptions } from './types';
 export function createSimulationWorld(
   room: RoomTemplate,
   characterId: string = DEFAULT_CHARACTER_ID,
-  dummyDefs: readonly DummyDefinition[] = TRAINING_DUMMIES,
+  dummyDefs: readonly DummyDefinition[] = listDummies(),
   rng: () => number = Math.random
 ): SimulationWorld {
   const world: SimulationWorld = {
@@ -76,7 +78,7 @@ export function createSimulationWorld(
 export function switchWorldRoom(
   world: SimulationWorld,
   room: RoomTemplate,
-  dummyDefs: readonly DummyDefinition[] = TRAINING_DUMMIES,
+  dummyDefs: readonly DummyDefinition[] = listDummies(),
   rng: () => number = Math.random,
   options: SwitchRoomOptions = {}
 ): void {

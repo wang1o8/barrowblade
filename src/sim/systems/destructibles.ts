@@ -1,4 +1,5 @@
-import { ENEMIES } from '../../data/enemies';
+import '../../content';
+import { getBiome, getEnemy } from '../../content/registry';
 import type { RoomTemplate } from '../../data/rooms';
 import { createEnemyFromArchetype, type PickupKind } from '../../game/encounter';
 import type { DestructibleSimState, SimStepResult, SimulationWorld } from '../types';
@@ -63,7 +64,9 @@ export function stepDestructibles(
         const ang = Math.atan2(player.z - ds.z, player.x - ds.x);
         const sx = ds.x + Math.cos(ang) * (ds.radius + 0.9);
         const sz = ds.z + Math.sin(ang) * (ds.radius + 0.9);
-        const gruntId = ENEMIES.skeleton_grunt ? 'skeleton_grunt' : 'moss_rusher';
+        const gruntId =
+          getBiome(room.biomeId)?.enemyPool[0] ??
+          (getEnemy('skeleton_grunt') ? 'skeleton_grunt' : 'moss_rusher');
         const spawned = createEnemyFromArchetype(
           `enemy_${world.nextEnemyId++}`,
           gruntId,
@@ -71,7 +74,8 @@ export function stepDestructibles(
           sz,
           player.x,
           player.z,
-          ds.id
+          ds.id,
+          room.biomeId
         );
         world.enemies.push(spawned);
         result.enemySpawned.push({

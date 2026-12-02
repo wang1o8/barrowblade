@@ -1,10 +1,8 @@
+import '../content';
+import { getBiome, requireEnemy } from '../content/registry';
 import { clamp, damp, dampAngle, wrapAngle } from '../core/math';
-import {
-  COMBAT_ARENA_WAVES,
-  ENEMIES,
-  type EnemyArchetypeId,
-  type EnemyAttackSpec,
-} from '../data/enemies';
+import type { BiomeId } from '../data/biomes';
+import type { EnemyArchetypeId, EnemyAttackSpec } from '../data/enemies';
 import type { RoomTemplate } from '../data/rooms';
 import {
   applyHitstop,
@@ -123,7 +121,8 @@ export const SPAWN_POOF_DELAY_SEC = 0.65;
 export const MAX_ATTACK_TOKENS = 2;
 
 export function createDefaultEncounterState(room: RoomTemplate): RoomEncounterState {
-  const totalWaves = room.waveCount ?? (room.isCombatRoom ? COMBAT_ARENA_WAVES.length : 0);
+  const waves = getBiome(room.biomeId)?.combatWaves ?? getBiome('mossy_forest')?.combatWaves ?? [];
+  const totalWaves = room.waveCount ?? (room.isCombatRoom ? waves.length : 0);
   const isLocked = (Boolean(room.isCombatRoom) && totalWaves > 0) || Boolean(room.isBossArena);
   return {
     status: isLocked ? 'locked' : 'cleared',
@@ -248,15 +247,19 @@ export function createEnemyFromArchetype(
   z: number,
   playerX: number,
   playerZ: number,
-  ownerSummonerId: string | null = null
+  ownerSummonerId: string | null = null,
+  biomeId?: BiomeId
 ): EnemySimState {
-  const def = ENEMIES[archetypeId];
-  const variant = def.biomeVariants.mossy_forest ?? {
-    name: def.name,
-    bodyColor: '#D65A38',
-    trimColor: '#FFF3D1',
-    accentColor: '#FFE066',
-  };
+  const def = requireEnemy(archetypeId);
+  const variant =
+    (biomeId ? def.biomeVariants[biomeId] : undefined) ??
+    def.biomeVariants.mossy_forest ??
+    Object.values(def.biomeVariants)[0] ?? {
+      name: def.name,
+      bodyColor: '#D65A38',
+      trimColor: '#FFF3D1',
+      accentColor: '#FFE066',
+    };
   const angle = Math.atan2(playerZ - z, playerX - x);
   const firstAtk = def.attackList[0];
 
@@ -324,7 +327,7 @@ export function selectEnemyAttack(
   enemy: EnemySimState,
   aliveEnemies: readonly EnemySimState[]
 ): EnemyAttackSpec {
-  const def = ENEMIES[enemy.archetypeId];
+  const def = requireEnemy(enemy.archetypeId);
   if (def.role === 'summoner' && def.attackList.length > 1) {
     let activeMinions = 0;
     for (const other of aliveEnemies) {

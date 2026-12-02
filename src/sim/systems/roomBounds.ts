@@ -1,8 +1,9 @@
+import '../../content';
+import { getBiome, getDefaultBoss } from '../../content/registry';
 import { clamp } from '../../core/math';
-import { BIOMES, BIOME_PACKS } from '../../data/biomes';
-import { COMBAT_ARENA_WAVES, CRYPT_COMBAT_WAVES } from '../../data/enemies';
 import type { RoomTemplate } from '../../data/rooms';
 import type { DestructibleSimState, HazardSimState } from '../types';
+import { initHazardSimState } from './hazards';
 
 export function buildDestructiblesFromRoom(
   room: RoomTemplate,
@@ -36,39 +37,15 @@ export function buildDestructiblesFromRoom(
 }
 
 export function buildHazardsFromRoom(room: RoomTemplate): HazardSimState[] {
-  return (room.hazards ?? []).map((h, i) => ({
-    id: h.id,
-    kind: h.kind,
-    x: h.x,
-    z: h.z,
-    radius: h.radius,
-    phase:
-      h.kind === 'thorn_vines' ||
-      h.kind === 'spike_floor' ||
-      h.kind === 'collapsing_tile' ||
-      h.kind === 'geyser' ||
-      h.kind === 'rolling_boulder' ||
-      h.kind === 'crumbling_bridge'
-        ? 'dormant'
-        : 'active',
-    timer:
-      h.kind === 'thorn_vines' ||
-      h.kind === 'spike_floor' ||
-      h.kind === 'geyser' ||
-      h.kind === 'rolling_boulder'
-        ? 1.2 + (i % 3) * 0.45
-        : 0,
-    originX: h.x,
-    originZ: h.z,
-  }));
+  return (room.hazards ?? []).map((h, i) => initHazardSimState(h, i));
 }
 
 export function getWavesForRoom(room: RoomTemplate) {
-  return room.biomeId === 'crypt_catacombs' ? CRYPT_COMBAT_WAVES : COMBAT_ARENA_WAVES;
+  return getBiome(room.biomeId)?.combatWaves ?? getBiome('mossy_forest')?.combatWaves ?? [];
 }
 
 export function getBossIdForRoom(room: RoomTemplate): string {
-  return BIOME_PACKS[room.biomeId]?.bossId ?? BIOMES[room.biomeId]?.bossId ?? 'bramble_warden';
+  return getBiome(room.biomeId)?.bossId ?? getDefaultBoss().id;
 }
 
 export function resolveRoomBoundsAndStatic(

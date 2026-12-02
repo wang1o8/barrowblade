@@ -1,5 +1,7 @@
+import '../../content';
+import { getBiome, getBoss, getDefaultBoss } from '../../content/registry';
 import { clamp, damp, dampAngle, wrapAngle } from '../../core/math';
-import { BOSSES, type BossAttackSpec } from '../../data/bosses';
+import type { BossAttackSpec, BossDefinition } from '../../data/bosses';
 import type { RoomTemplate } from '../../data/rooms';
 import {
   SAFE_SPAWN_MIN_PLAYER_DIST,
@@ -19,11 +21,16 @@ import {
 import { MAX_BOSS_DAMAGE_MULT } from '../constants';
 import type { BossSimState, SimStepResult, SimulationWorld } from '../types';
 import { applyDamageToPlayer } from './damage';
+import { initHazardSimState } from './hazards';
 import { spawnProjectileFromActor } from './projectileSpawn';
-import { buildHazardsFromRoom } from './roomBounds';
+import { buildHazardsFromRoom, getBossIdForRoom } from './roomBounds';
 
-export function createBossSimState(defId = 'bramble_warden'): BossSimState {
-  const def = BOSSES[defId] ?? BOSSES.bramble_warden;
+function resolveBossDef(defId?: string): BossDefinition {
+  return (defId ? getBoss(defId) : undefined) ?? getDefaultBoss();
+}
+
+export function createBossSimState(defId?: string): BossSimState {
+  const def = resolveBossDef(defId);
   return {
     id: `boss_${def.id}`,
     defId: def.id,
@@ -71,9 +78,9 @@ export function createBossSimState(defId = 'bramble_warden'): BossSimState {
 export function spawnBossInWorld(
   world: SimulationWorld,
   room: RoomTemplate,
-  defId = 'bramble_warden'
+  defId?: string
 ): void {
-  world.boss = createBossSimState(defId);
+  world.boss = createBossSimState(defId ?? getBossIdForRoom(room));
   world.encounter.status = 'locked';
   world.encounter.locked = true;
   world.encounter.clearBannerTimer = 0;
@@ -85,7 +92,7 @@ export function spawnBossInWorld(
 export function triggerBossBreak(world: SimulationWorld): void {
   const boss = world.boss;
   if (!boss || boss.state === 'dying' || boss.state === 'dead') return;
-  const def = BOSSES[boss.defId] ?? BOSSES.bramble_warden;
+  const def = resolveBossDef(boss.defId);
   boss.state = 'break';
   boss.stateTimer = def.breakDurationSec;
   boss.posture = 0;
@@ -101,7 +108,7 @@ export function triggerBossBreak(world: SimulationWorld): void {
 export function forceBossPhase(world: SimulationWorld, targetPhase: 2 | 3): void {
   const boss = world.boss;
   if (!boss || boss.state === 'dying' || boss.state === 'dead') return;
-  const def = BOSSES[boss.defId] ?? BOSSES.bramble_warden;
+  const def = resolveBossDef(boss.defId);
   const pct = targetPhase === 2 ? 0.66 : 0.33;
   boss.hp = Math.ceil(boss.maxHp * pct);
   boss.phase = targetPhase;
@@ -126,15 +133,7 @@ export function forceBossPhase(world: SimulationWorld, targetPhase: 2 | 3): void
       z: boss.z + Math.sin(ang) * 2.75,
     });
   }
-  world.hazards = phaseSpec.hazards.map((h, i) => ({
-    id: h.id,
-    kind: h.kind,
-    x: h.x,
-    z: h.z,
-    radius: h.radius,
-    phase: h.kind === 'thorn_vines' || h.kind === 'spike_floor' || h.kind === 'collapsing_tile' ? 'dormant' : 'active',
-    timer: h.kind === 'thorn_vines' || h.kind === 'spike_floor' ? 1.2 + (i % 3) * 0.45 : 0,
-  }));
+  world.hazards = phaseSpec.hazards.map((h, i) => initHazardSimState(h, i));
 }
 
 export function killBossDebug(world: SimulationWorld): void {
@@ -238,7 +237,7 @@ export function applyHitToBoss(params: {
     boss.hitAttackInstanceIds.add(attackInstanceId);
   }
 
-  const def = BOSSES[boss.defId] ?? BOSSES.bramble_warden;
+  const def = resolveBossDef(boss.defId);
   const isCrit = rng() < critChance;
   const wTuner = getWeaponTuner(tuners, weaponId);
   const resolved = resolveBossDamageMultipliers({
@@ -390,7 +389,7 @@ export function stepBoss(
 
   const player = world.player;
   const boss = world.boss;
-  const def = BOSSES[boss.defId] ?? BOSSES.bramble_warden;
+  const def = resolveBossDef(boss.defId);
   const phaseSpec = def.phases[boss.phase - 1];
   boss.prevX = boss.x;
   boss.prevZ = boss.z;
@@ -620,7 +619,7 @@ export function stepBoss(
       const pool = phaseSpec.attackIds;
       const chosenId = pool[boss.attackIndex % pool.length];
       boss.attackIndex++;
-      const atk: BossAttackSpec = def.attacks[chosenId] ?? def.attacks.root_slam;
+      const atk: BossAttackSpec = def.attacks[chosenId] ?? Object.values(def.attacks)[0];
       boss.state = 'attack';
       boss.activeAttackId = atk.id;
       boss.beat = 'buildup';
@@ -771,7 +770,10 @@ export function stepBoss(
                 );
                 world.pendingSpawns.push({
                   id: `spawn_${world.nextEnemyId++}`,
-                  archetypeId: atk.summonArchetypeId ?? 'thorn_sprite',
+                  archetypeId:
+                    atk.summonArchetypeId ??
+                    getBiome(def.biomeId)?.enemyPool[0] ??
+                    'thorn_sprite',
                   x: pos.x,
                   z: pos.z,
                   delayRemainingSec: SPAWN_POOF_DELAY_SEC,

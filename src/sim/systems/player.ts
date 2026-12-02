@@ -1,7 +1,9 @@
+import '../../content';
+import { getBiome, getCharacter, getDefaultWeapon, getWeapon } from '../../content/registry';
 import { clamp, damp, dampAngle, wrapAngle } from '../../core/math';
-import { CHARACTERS, DEFAULT_CHARACTER_ID } from '../../data/characters';
+import { DEFAULT_CHARACTER_ID } from '../../data/characters';
 import type { RoomTemplate } from '../../data/rooms';
-import { WEAPONS, type ComboStepData } from '../../data/weapons';
+import type { ComboStepData } from '../../data/weapons';
 import { getWeaponTuner, type CombatFeelTuners } from '../../systems/combat/feel';
 import {
   COMBO_CHAIN_WINDOW_SEC,
@@ -29,7 +31,7 @@ export function createPlayerSimState(
   room: RoomTemplate,
   characterId: string = DEFAULT_CHARACTER_ID
 ): PlayerSimState {
-  const charDef = CHARACTERS[characterId] ?? CHARACTERS[DEFAULT_CHARACTER_ID];
+  const charDef = getCharacter(characterId) ?? getCharacter(DEFAULT_CHARACTER_ID)!;
   return {
     characterId: charDef.id,
     x: room.playerSpawn.x,
@@ -107,7 +109,7 @@ export function createPlayerSimState(
 }
 
 export function swapPlayerCharacter(world: SimulationWorld, characterId: string): void {
-  const charDef = CHARACTERS[characterId];
+  const charDef = getCharacter(characterId);
   if (!charDef) return;
   const p = world.player;
   p.characterId = charDef.id;
@@ -146,7 +148,7 @@ function beginComboStep(
   stepData: ComboStepData,
   tuners: CombatFeelTuners
 ): SwingTriggerEvent {
-  const weapon = WEAPONS[player.weaponId] ?? WEAPONS.bare_hands;
+  const weapon = getWeapon(player.weaponId) ?? getDefaultWeapon();
   const durs = getEffectiveStepDurations(player, stepData, tuners);
   player.comboStep = stepIdx;
   player.attackPhase = 'windup';
@@ -187,9 +189,9 @@ export function stepPlayer(
   result: SimStepResult
 ): boolean {
   const player = world.player;
-  const charDef = CHARACTERS[player.characterId] ?? CHARACTERS[DEFAULT_CHARACTER_ID];
+  const charDef = getCharacter(player.characterId) ?? getCharacter(DEFAULT_CHARACTER_ID)!;
   player.weaponId = getActiveWeaponId(player);
-  const weapon = WEAPONS[player.weaponId] ?? WEAPONS.bare_hands;
+  const weapon = getWeapon(player.weaponId) ?? getDefaultWeapon();
   const steps = weapon.comboSteps;
 
   if (world.encounter.clearBannerTimer > 0) {
@@ -456,7 +458,8 @@ export function stepPlayer(
         const bogSlowMult = player.inBogSlow ? 0.55 : 1.0;
         const targetVx = moveX * charDef.stats.moveSpeed * guardMoveMult * bogSlowMult;
         const targetVz = moveZ * charDef.stats.moveSpeed * guardMoveMult * bogSlowMult;
-        const accel = moveMag > 0 ? 18 : 22;
+        const isSlippery = Boolean(getBiome(room.biomeId)?.floor?.slippery);
+        const accel = isSlippery ? (moveMag > 0 ? 4.5 : 3.0) : moveMag > 0 ? 18 : 22;
         player.vx = damp(player.vx, targetVx, accel, dt);
         player.vz = damp(player.vz, targetVz, accel, dt);
         player.facingAngle = dampAngle(player.facingAngle, input.aimAngle, 20, dt);
@@ -511,8 +514,8 @@ export function stepPlayerMeleeStrike(
   playerFrozen: boolean
 ): void {
   const player = world.player;
-  const charDef = CHARACTERS[player.characterId] ?? CHARACTERS[DEFAULT_CHARACTER_ID];
-  const weapon = WEAPONS[player.weaponId] ?? WEAPONS.bare_hands;
+  const charDef = getCharacter(player.characterId) ?? getCharacter(DEFAULT_CHARACTER_ID)!;
+  const weapon = getWeapon(player.weaponId) ?? getDefaultWeapon();
   const steps = weapon.comboSteps;
 
   if (!playerFrozen && player.attackPhase === 'strike' && !weapon.projectile) {

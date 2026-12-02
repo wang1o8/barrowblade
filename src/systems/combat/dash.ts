@@ -1,3 +1,5 @@
+import '../../content';
+import { getHazard } from '../../content/registry';
 import type { DashBackstepOverride } from '../../data/characters';
 import type { RoomTemplate } from '../../data/rooms';
 
@@ -49,14 +51,16 @@ export function isPointSafeInRoom(
   if (room.hazards) {
     for (let i = 0; i < room.hazards.length; i++) {
       const h = room.hazards[i];
-      if (
-        h.kind === 'pit' ||
-        h.kind === 'lava' ||
-        h.kind === 'hazard' ||
-        h.kind === 'thorn_vines' ||
-        h.kind === 'lava_pool' ||
-        h.kind === 'spike_floor'
-      ) {
+      const hDef = getHazard(h.kind);
+      const blocksDash = hDef
+        ? Boolean(hDef.blocksDashEndpoint)
+        : h.kind === 'pit' ||
+          h.kind === 'lava' ||
+          h.kind === 'hazard' ||
+          h.kind === 'thorn_vines' ||
+          h.kind === 'lava_pool' ||
+          h.kind === 'spike_floor';
+      if (blocksDash) {
         const dx = x - h.x;
         const dz = z - h.z;
         const minDist = entityRadius * 0.7 + h.radius;

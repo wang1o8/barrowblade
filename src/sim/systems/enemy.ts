@@ -1,5 +1,7 @@
+import '../../content';
+import { getEnemy, requireEnemy } from '../../content/registry';
 import { clamp, damp, dampAngle, wrapAngle } from '../../core/math';
-import { ENEMIES, type EnemyArchetypeId } from '../../data/enemies';
+import type { EnemyArchetypeId } from '../../data/enemies';
 import type { RoomTemplate } from '../../data/rooms';
 import {
   SAFE_SPAWN_MIN_PLAYER_DIST,
@@ -41,7 +43,7 @@ export function queueEnemyWave(
   const poofs: { x: number; z: number }[] = [];
 
   for (const group of entries) {
-    const def = ENEMIES[group.archetypeId];
+    const def = getEnemy(group.archetypeId);
     if (!def) continue;
     for (let i = 0; i < group.count; i++) {
       const pos = findSafeSpawnPosition(
@@ -139,7 +141,7 @@ export function applyHitToEnemy(params: {
   const player = world.player;
 
   // Shielded enemy blocks frontal hits unless shield-broken, flanked, or parried/countered
-  const def = ENEMIES[e.archetypeId];
+  const def = requireEnemy(e.archetypeId);
   const shieldBlocked =
     e.shieldBrokenTimer <= 0 && isHitBlockedByEnemyShield(e, hitOriginX, hitOriginZ, isCounter);
   if (shieldBlocked) {
@@ -305,7 +307,8 @@ export function stepPendingSpawns(
         sp.z,
         player.x,
         player.z,
-        sp.ownerSummonerId
+        sp.ownerSummonerId,
+        room.biomeId
       );
       if (room.roomType === 'elite') {
         enemy.isElite = true;
@@ -362,7 +365,7 @@ export function stepEnemies(
       continue;
     }
 
-    const def = ENEMIES[e.archetypeId];
+    const def = requireEnemy(e.archetypeId);
     if (e.attackCooldown > 0) e.attackCooldown = Math.max(0, e.attackCooldown - dt);
 
     const toPlayerX = player.x - e.x;
@@ -713,7 +716,7 @@ export function stepEnemies(
               player.x,
               player.z,
               occupied,
-              ENEMIES[summonId].radius,
+              requireEnemy(summonId).radius,
               SAFE_SPAWN_MIN_PLAYER_DIST,
               rng
             );

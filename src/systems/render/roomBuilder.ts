@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import '../../content';
+import { getBiome } from '../../content/registry';
 import { createSeededRng } from '../../core/math';
 import { LOBBY_HERO_SLOTS } from '../../data/characters';
 import type { BiomeDefinition } from '../../data/biomes';
@@ -1064,8 +1066,15 @@ export function buildRoomScene(
 
   // 5. Instanced wall-base accent clusters (mushrooms in forest, wax candles in crypt, obsidian/ember in volcano)
   const mushCount = 22;
-  const isCryptBiome = biome.id === 'crypt_catacombs';
-  const isVolcanoBiome = biome.id === 'volcano_forge';
+  const accentStyle =
+    getBiome(biome.id)?.wallAccentStyle ??
+    (biome.id === 'crypt_catacombs'
+      ? 'candle'
+      : biome.id === 'volcano_forge'
+      ? 'crystal'
+      : 'mushroom');
+  const isCryptBiome = accentStyle === 'candle';
+  const isVolcanoBiome = accentStyle === 'crystal';
   const mushCapGeo = makeFlatShaded(
     isCryptBiome
       ? new THREE.OctahedronGeometry(0.11, 0)
