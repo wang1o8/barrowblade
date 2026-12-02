@@ -159,6 +159,24 @@ import {
   togglePause,
 } from './modes/run';
 import {
+  enterVfxLab,
+  exitVfxLab,
+  runVfxAllocCheck,
+  stepVfxLabFrame,
+  vfxLabBossStressTest,
+  vfxLabPlay,
+  vfxLabSelectEffect,
+  vfxLabSetSpeed,
+  vfxLabSetTelegraphScrub,
+  vfxLabSetTier,
+  vfxLabStepFrame,
+  vfxLabStressTest,
+  vfxLabToggleBloom,
+  vfxLabToggleDepthSoft,
+  vfxLabToggleLoop,
+  vfxLabTogglePause,
+} from './modes/vfxLab';
+import {
   rebuildVisualsForCurrentWorld,
   syncAllVisuals,
 } from './sync';
@@ -653,43 +671,7 @@ export class GameEngine {
     }
 
     if (this.ctx.mode === 'vfxlab') {
-      this.ctx.time.elapsedReal += dt;
-      const stepDt = this.ctx.vfxLabPlaying ? dt * this.ctx.vfxLabSpeed : 0;
-      this.ctx.vfxManager.update(stepDt, this.ctx.smoothedFrameMs || dt * 1000);
-      this.ctx.particles.update(stepDt);
-
-      const spec = VFX_EFFECTS[this.ctx.vfxLabSelectedId] ?? VFX_EFFECTS.parry;
-      const holdMs = spec.beats.hold.durationMs;
-      const budget = this.ctx.vfxManager.getBudgetState();
-      const drawCalls = this.ctx.vfxManager.getActiveDrawCalls();
-      const warnKey = `${spec.id}:${holdMs}:${drawCalls > budget.drawCallBudget}`;
-      if (this.ctx.vfxLabLastWarnedKey !== warnKey) {
-        if (holdMs < MIN_HOLD_MS || holdMs > MAX_HOLD_MS) {
-          console.error(
-            `[VFXLab] Effect '${spec.id}' hold beat (${holdMs}ms) is outside 50-110ms!`
-          );
-        }
-        if (drawCalls > budget.drawCallBudget) {
-          console.error(
-            `[VFXLab] VFX draw calls (${drawCalls}) exceeded budget (${budget.drawCallBudget})!`
-          );
-        }
-        this.ctx.vfxLabLastWarnedKey = warnKey;
-      }
-
-      this.syncAllVisuals(1, dt);
-      this.ctx.cameraRig.updateGameplayFollow(0, 0.5, -Math.PI / 2, dt, this.ctx.shake);
-      this.ctx.vfxPipeline.render(
-      this.ctx.scene,
-      this.ctx.cameraRig.camera,
-      this.ctx.particles.getActiveCount() > 0 || this.ctx.vfxManager.getActiveCount() > 0
-    );
-      this.ctx.hudThrottleAccum += dt;
-      if (this.ctx.hudThrottleAccum >= 0.05) {
-        this.ctx.hudThrottleAccum = 0;
-        this.emitHudSnapshot();
-        if (this.ctx.debugOpen) this.emitDebugSnapshot();
-      }
+      stepVfxLabFrame(this.ctx, dt);
       return;
     }
 
@@ -891,141 +873,63 @@ export class GameEngine {
   }
 
   public vfxLabSetTelegraphScrub(progress: number, shape?: 'circle' | 'line' | 'cone'): void {
-    this.ctx.vfxLabTelegraphScrub = Math.max(0, Math.min(1, progress));
-    if (shape) this.ctx.vfxLabTelegraphShape = shape;
-    this.emitHudSnapshot();
+    vfxLabSetTelegraphScrub(this.ctx, progress, shape);
   }
 
   public vfxLabStressTest(): void {
-    this.ctx.vfxManager.runStressTestBurst();
-    this.emitHudSnapshot();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    vfxLabStressTest(this.ctx);
   }
 
   public vfxLabBossStressTest(): void {
-    this.ctx.vfxManager.runBossStressTestBurst();
-    this.emitHudSnapshot();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    vfxLabBossStressTest(this.ctx);
   }
 
   public enterVfxLab(): void {
-    if (this.ctx.mode !== 'vfxlab') {
-      this.ctx.vfxLabPrevMode = this.ctx.mode === 'title' || this.ctx.mode === 'char_select' ? 'lobby' : this.ctx.mode;
-    }
-    this.ctx.vfxManager.clearAll();
-    const labRoom: RoomTemplate = {
-      ...PHASE1_TEST_ROOM,
-      id: 'vfxlab_studio',
-      name: 'VFXLab Studio',
-      halfWidth: 10,
-      halfDepth: 10,
-      hasDummies: true,
-      obstacles: [],
-      weaponPickups: [],
-      hazards: [],
-    };
-    this.ctx.inSandboxRoom = true;
-    this.ctx.currentRoom = labRoom;
-    switchWorldRoom(this.ctx.world, labRoom);
-    if (this.ctx.world.dummies.length > 1) {
-      this.ctx.world.dummies.splice(1);
-    }
-    if (this.ctx.world.dummies.length === 1) {
-      this.ctx.world.dummies[0].x = 0;
-      this.ctx.world.dummies[0].z = -1.2;
-    }
-    this.rebuildVisualsForCurrentWorld();
-    this.ctx.world.player.x = 0;
-    this.ctx.world.player.z = 3.2;
-    this.ctx.cameraRig.snapToPlayer(0, 0.5);
-    this.setMode('vfxlab');
-    this.ctx.vfxLabPlaying = true;
-    this.vfxLabPlay();
+    enterVfxLab(this.ctx);
   }
 
   public exitVfxLab(): void {
-    this.ctx.vfxManager.clearAll();
-    if (this.ctx.vfxLabPrevMode === 'lobby') {
-      this.enterLobby();
-    } else {
-      this.enterLobby();
-    }
+    exitVfxLab(this.ctx);
   }
 
   public vfxLabSelectEffect(id: string): void {
-    if (!VFX_EFFECTS[id]) return;
-    this.ctx.vfxLabSelectedId = id;
-    this.vfxLabPlay();
+    vfxLabSelectEffect(this.ctx, id);
   }
 
   public vfxLabPlay(): void {
-    this.ctx.vfxManager.clearAll();
-    this.ctx.vfxManager.trigger(
-      this.ctx.vfxLabSelectedId,
-      0,
-      0,
-      0,
-      0,
-      0xffe48f,
-      1.0,
-      this.ctx.vfxLabLoop
-    );
-    this.emitHudSnapshot();
+    vfxLabPlay(this.ctx);
   }
 
   public vfxLabTogglePause(): void {
-    this.ctx.vfxLabPlaying = !this.ctx.vfxLabPlaying;
-    this.emitHudSnapshot();
+    vfxLabTogglePause(this.ctx);
   }
 
   public vfxLabToggleLoop(): void {
-    this.ctx.vfxLabLoop = !this.ctx.vfxLabLoop;
-    this.vfxLabPlay();
+    vfxLabToggleLoop(this.ctx);
   }
 
   public vfxLabSetSpeed(speed: 0.1 | 0.25 | 1): void {
-    this.ctx.vfxLabSpeed = speed;
-    this.emitHudSnapshot();
+    vfxLabSetSpeed(this.ctx, speed);
   }
 
   public vfxLabStepFrame(dir: -1 | 1): void {
-    this.ctx.vfxLabPlaying = false;
-    if (this.ctx.vfxManager.getActiveCount() === 0) {
-      this.ctx.vfxManager.trigger(
-        this.ctx.vfxLabSelectedId,
-        0,
-        0,
-        0,
-        0,
-        0xffe48f,
-        1.0,
-        this.ctx.vfxLabLoop
-      );
-    }
-    this.ctx.vfxManager.stepExactMs(dir * 16.67);
-    this.emitHudSnapshot();
+    vfxLabStepFrame(this.ctx, dir);
   }
 
   public vfxLabToggleBloom(): void {
-    this.updateBloomSettings({ enabled: !this.ctx.vfxPipeline.bloomSettings.enabled });
-    this.emitHudSnapshot();
+    vfxLabToggleBloom(this.ctx);
   }
 
   public vfxLabToggleDepthSoft(): void {
-    this.ctx.vfxPipeline.depthSoftEnabled = !this.ctx.vfxPipeline.depthSoftEnabled;
-    this.emitHudSnapshot();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    vfxLabToggleDepthSoft(this.ctx);
   }
 
   public vfxLabSetTier(tier: VfxQualityTier): void {
-    this.ctx.vfxManager.budget.setTierManual(tier);
-    this.emitHudSnapshot();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    vfxLabSetTier(this.ctx, tier);
   }
 
   public runVfxAllocCheck(): void {
-    this.ctx.vfxManager.runZeroAllocCheck(100);
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    runVfxAllocCheck(this.ctx);
   }
 
   private emitDebugSnapshot(): void {
