@@ -122,6 +122,19 @@ import { findNearestPickup } from './context';
 import { emitDebugSnapshot } from './views/debugSnapshot';
 import { emitHudSnapshot } from './views/hudSnapshot';
 import {
+  loadTuners,
+  resetTuners,
+  saveTuners,
+  setDebugOpen,
+  toggleMute,
+  updateBloomSettings,
+  updateDebugToggles,
+  updatePerfOptions,
+  updateSettings,
+  updateTuners,
+  updateWeaponTuner,
+} from './settings';
+import {
   type BossHudView,
   type DebugSnapshot,
   type DebugToggles,
@@ -494,8 +507,7 @@ export class GameEngine {
   }
 
   public setDebugOpen(open: boolean): void {
-    this.ctx.debugOpen = open;
-    if (open) this.emitDebugSnapshot();
+    setDebugOpen(this.ctx, open);
   }
 
   public getMode(): GameModeState {
@@ -538,57 +550,31 @@ export class GameEngine {
   }
 
   public updateTuners(patch: Partial<CombatFeelTuners>): void {
-    this.ctx.tuners = { ...this.ctx.tuners, ...patch };
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    updateTuners(this.ctx, patch);
   }
 
   public updateWeaponTuner(weaponId: string, patch: Partial<WeaponTunerOverride>): void {
-    const prev = this.ctx.tuners.weaponTuners[weaponId] ?? {
-      damageMult: 1.0,
-      fireRateMult: 1.0,
-      hitstopTier: 'medium' as const,
-      knockbackMult: 1.0,
-    };
-    this.ctx.tuners = {
-      ...this.ctx.tuners,
-      weaponTuners: {
-        ...this.ctx.tuners.weaponTuners,
-        [weaponId]: { ...prev, ...patch },
-      },
-    };
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    updateWeaponTuner(this.ctx, weaponId, patch);
   }
 
   public saveTuners(): void {
-    saveCombatTuners(this.ctx.tuners);
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    saveTuners(this.ctx);
   }
 
   public loadTuners(): void {
-    this.ctx.tuners = loadCombatTuners();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    loadTuners(this.ctx);
   }
 
   public resetTuners(): void {
-    this.ctx.tuners = resetCombatTuners();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    resetTuners(this.ctx);
   }
 
   public updateDebugToggles(patch: Partial<DebugToggles>): void {
-    this.ctx.toggles = { ...this.ctx.toggles, ...patch };
-    this.emitHudSnapshot();
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    updateDebugToggles(this.ctx, patch);
   }
 
   public updateSettings(patch: Partial<{ muted: boolean; shakeEnabled: boolean; showDamageNumbers: boolean }>): void {
-    if (patch.muted !== undefined) this.ctx.sfx.setMuted(patch.muted);
-    if (patch.shakeEnabled !== undefined) {
-      this.ctx.tuners = { ...this.ctx.tuners, shakeEnabled: patch.shakeEnabled };
-    }
-    if (patch.showDamageNumbers !== undefined) {
-      this.ctx.showDamageNumbers = patch.showDamageNumbers;
-    }
-    this.emitHudSnapshot();
+    updateSettings(this.ctx, patch);
   }
 
   public enterLobby(): void {
@@ -993,8 +979,7 @@ export class GameEngine {
   }
 
   public toggleMute(): void {
-    this.ctx.sfx.toggleMute();
-    this.emitHudSnapshot();
+    toggleMute(this.ctx);
   }
 
   public togglePause(): void {
@@ -2540,13 +2525,11 @@ export class GameEngine {
   }
 
   public updatePerfOptions(patch: Partial<PerfOptions>): void {
-    this.ctx.vfxPipeline.applyPerfOptions(patch);
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    updatePerfOptions(this.ctx, patch);
   }
 
   public updateBloomSettings(patch: Partial<BloomSettings>): void {
-    this.ctx.vfxPipeline.applyBloomSettings(patch);
-    if (this.ctx.debugOpen) this.emitDebugSnapshot();
+    updateBloomSettings(this.ctx, patch);
   }
 
   public dispose(): void {
