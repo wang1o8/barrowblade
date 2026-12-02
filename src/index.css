@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+    background-color: #24342b;
+    font-family: "Trebuchet MS", "Nunito", "Segoe UI", system-ui, sans-serif;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-text-stroke {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 3px #231c18;
+  text-shadow: 0 2px 0 #231c18;
+}
+
+.hud-text-stroke-sm {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 2px #231c18;
+  text-shadow: 0 1px 0 #231c18;
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Barrowblade",
+  "description": "A chunky, cel-shaded 2.5D action-roguelite dungeon crawler built with Three.js and TypeScript.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
