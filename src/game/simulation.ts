@@ -9,9 +9,9 @@ import {
   ENEMIES,
   type EnemyArchetypeId,
 } from '../data/enemies';
-import type { RoomHazardZone, RoomTemplate } from '../data/rooms';
+import type { RoomTemplate } from '../data/rooms';
 import { WEAPONS, type ComboStepData } from '../data/weapons';
-import { computeDashPlan, type DashDirMode } from '../systems/combat/dash';
+import { computeDashPlan } from '../systems/combat/dash';
 import {
   DEFAULT_COMBAT_TUNERS,
   applyHitstop,
@@ -21,11 +21,8 @@ import {
   pushDefenseEventLog,
   pushHitLog,
   type CombatFeelTuners,
-  type DefenseEventLogEntry,
   type DefenseOutcome,
-  type HitLogEntry,
   type HitstopTier,
-  type WeightClass,
 } from '../systems/combat/feel';
 import {
   MAX_ATTACK_TOKENS,
@@ -41,457 +38,59 @@ import {
   selectEnemyAttack,
   updateKnockbackTrackers,
   type EnemySimState,
-  type KnockbackTracker,
-  type PendingEnemySpawn,
-  type PickupDropSimState,
   type PickupKind,
-  type RoomEncounterState,
 } from './encounter';
+import {
+  COMBO_CHAIN_WINDOW_SEC,
+  DASH_INPUT_BUFFER_SEC,
+  DUMMY_KO_RESPAWN_SEC,
+  INPUT_BUFFER_SEC,
+  MAX_BOSS_DAMAGE_MULT,
+  SWAP_ANIM_DURATION_SEC,
+} from '../sim/constants';
+import type {
+  BossAIState,
+  BossBeat,
+  BossHitLogEntry,
+  BossOrbiterState,
+  BossSimState,
+  DestructibleHitEvent,
+  DestructibleSimState,
+  DummyAIState,
+  DummySimState,
+  HazardHitEvent,
+  HazardSimState,
+  HitDealtEvent,
+  PendingWeaponPickup,
+  PlayerActionState,
+  PlayerDefenseEvent,
+  PlayerSimState,
+  ProjectileSimState,
+  RoomWeaponPickupState,
+  SimInputFrame,
+  SimStepResult,
+  SimulationWorld,
+  SkillTriggerEvent,
+  SwingTriggerEvent,
+  SwitchRoomOptions,
+  WeaponDpsBucket,
+  AttackPhase,
+} from '../sim/types';
 
-export type PlayerActionState =
-  | 'idle'
-  | 'move'
-  | 'windup'
-  | 'strike'
-  | 'follow_through'
-  | 'recovery'
-  | 'dash'
-  | 'guard'
-  | 'swap';
-
-export type AttackPhase = 'none' | 'windup' | 'strike' | 'follow_through' | 'recovery';
-
-export interface PendingWeaponPickup {
-  pickupId: string;
-  weaponId: string;
-}
-
-export interface RoomWeaponPickupState {
-  id: string;
-  weaponId: string;
-  x: number;
-  z: number;
-}
-
-export interface ProjectileSimState {
-  id: number;
-  attackInstanceId: number;
-  active: boolean;
-  team: 'player' | 'enemy';
-  ownerEnemyId?: string;
-  sourceWeaponId: string;
-  stepIndex: number;
-  stepName: string;
-  x: number;
-  z: number;
-  prevX: number;
-  prevZ: number;
-  vx: number;
-  vz: number;
-  radius: number;
-  lifeRemaining: number;
-  baseDamage: number;
-  damageMultiplier: number;
-  knockback: number;
-  hitstopTier: HitstopTier;
-  critChance: number;
-  isCounter: boolean;
-  color: string;
-  trailColor: string;
-}
-
-export interface PlayerSimState {
-  characterId: string;
-  x: number;
-  z: number;
-  prevX: number;
-  prevZ: number;
-  vx: number;
-  vz: number;
-  radius: number;
-  facingAngle: number;
-  hp: number;
-  maxHp: number;
-  armor: number;
-  maxArmor: number;
-  energy: number;
-  maxEnergy: number;
-  coins: number;
-  iFrameTimer: number;
-  dashTimer: number;
-  dashCooldownTimer: number;
-  dashIFrameRemaining: number;
-  dashIFrameElapsed: number;
-  dashDirX: number;
-  dashDirZ: number;
-  dashSpeed: number;
-  dashDirMode: DashDirMode;
-  backstepRayStartX: number;
-  backstepRayStartZ: number;
-  backstepRayEndX: number;
-  backstepRayEndZ: number;
-  backstepRayBlocked: boolean;
-  dashBufferTimer: number;
-  dashBufferedMoveX: number;
-  dashBufferedMoveZ: number;
-  dashBufferedAimAngle: number;
-  afterimageSpawnAccum: number;
-  dashBashHitTargets: Set<string>;
-  guardHeld: boolean;
-  parryWindowTimer: number;
-  counterBuffTimer: number;
-  spellflowTimer: number;
-  skillQCooldown: number;
-  skillECooldown: number;
-  skillAnimTimer: number;
-  skillAnimKind: 'none' | 'q' | 'e';
-  hitstopTimer: number;
-  hitFlashTimer: number;
-  walkDistance: number;
-  state: PlayerActionState;
-  weaponSlots: [string | null, string | null];
-  activeSlotIndex: 0 | 1;
-  weaponId: string;
-  swapTimer: number;
-  chargeTimer: number;
-  pendingWeaponPickup: PendingWeaponPickup | null;
-  comboStep: number;
-  attackPhase: AttackPhase;
-  phaseTimer: number;
-  phaseDuration: number;
-  comboChainWindow: number;
-  attackBufferTimer: number;
-  hasKnockbackFinisher: boolean;
-  totalAttacks: number;
-  currentAttackInstanceId: number;
-  lastSwingHitTargets: Set<string>;
-  lastSafeX: number;
-  lastSafeZ: number;
-  hazardDotTimer: number;
-  inBogSlow: boolean;
-  timeSinceLastDamageSec: number;
-  armorRegenAccumSec: number;
-  armorBreakFlashTimer: number;
-  armorRegenActive: boolean;
-}
-
-export interface DestructibleSimState {
-  id: string;
-  kind: 'pillar' | 'crate_cluster' | 'grave_mound';
-  x: number;
-  z: number;
-  radius: number;
-  hp: number;
-  maxHp: number;
-  broken: boolean;
-  hitFlashTimer: number;
-  spawnTimer?: number;
-}
-
-export type BossBeat = 'none' | 'buildup' | 'telegraph' | 'hold' | 'hit' | 'aftermath';
-export type BossAIState =
-  | 'intro'
-  | 'chase'
-  | 'attack'
-  | 'recover'
-  | 'phase_roar'
-  | 'break'
-  | 'dying'
-  | 'dead';
-
-export interface BossHitLogEntry {
-  id: number;
-  timeSec: number;
-  stepName: string;
-  rawDamage: number;
-  rawMult: number;
-  cappedMult: number;
-  finalDamage: number;
-  flags: string;
-}
-
-export interface BossOrbiterState {
-  id: string;
-  hp: number;
-  maxHp: number;
-  angle: number;
-  fireTimer: number;
-  x: number;
-  z: number;
-}
-
-export interface BossSimState {
-  id: string;
-  defId: string;
-  name: string;
-  title: string;
-  x: number;
-  z: number;
-  prevX: number;
-  prevZ: number;
-  vx: number;
-  vz: number;
-  radius: number;
-  facingAngle: number;
-  hp: number;
-  maxHp: number;
-  phase: 1 | 2 | 3;
-  posture: number;
-  maxPosture: number;
-  postureDrainDelayTimer: number;
-  state: BossAIState;
-  stateTimer: number;
-  beat: BossBeat;
-  beatTimer: number;
-  activeAttackId: string | null;
-  attackCooldown: number;
-  attackIndex: number;
-  targetX: number;
-  targetZ: number;
-  telegraphAngle: number;
-  telegraphZones: { x: number; z: number; radius: number }[];
-  attackApplied: boolean;
-  hitstopTimer: number;
-  hitFlashTimer: number;
-  invulnerable: boolean;
-  fightTimeSec: number;
-  totalDamageTaken: number;
-  damageBySource: Record<string, number>;
-  bossHitLog: BossHitLogEntry[];
-  nextBossHitId: number;
-  hitAttackInstanceIds: Set<number>;
-  orbiters: BossOrbiterState[];
-}
-
-export interface HazardSimState {
-  id: string;
-  kind: RoomHazardZone['kind'];
-  x: number;
-  z: number;
-  radius: number;
-  phase: 'dormant' | 'telegraph' | 'active';
-  timer: number;
-  expiresAfterSec?: number;
-  originX?: number;
-  originZ?: number;
-  vx?: number;
-  vz?: number;
-}
-
-export type DummyAIState = 'idle' | 'telegraph' | 'attack' | 'recover' | 'stagger' | 'ko';
-
-export interface DummySimState {
-  id: string;
-  name: string;
-  weightClass: WeightClass;
-  x: number;
-  z: number;
-  prevX: number;
-  prevZ: number;
-  vx: number;
-  vz: number;
-  homeX: number;
-  homeZ: number;
-  radius: number;
-  hp: number;
-  maxHp: number;
-  facingAngle: number;
-  hitstopTimer: number;
-  hitFlashTimer: number;
-  squashPulse: number;
-  knockbackTrackId: number;
-  knockbackTrackStartX: number;
-  knockbackTrackStartZ: number;
-  knockbackTrackTimer: number;
-  knockbackMaxDist: number;
-  attacksWithTelegraph: boolean;
-  aiState: DummyAIState;
-  aiTimer: number;
-  attackInterval: number;
-  telegraphDuration: number;
-  attackDamage: number;
-  attackRange: number;
-  perfectDodgeTriggeredThisSwing: boolean;
-  bodyColor: string;
-  trimColor: string;
-}
-
-export interface WeaponDpsBucket {
-  weaponId: string;
-  totalDamage: number;
-  samples: { timeSec: number; amount: number }[];
-  dps: number;
-}
-
-export interface SimulationWorld {
-  simTimeSec: number;
-  roomId: string;
-  player: PlayerSimState;
-  dummies: DummySimState[];
-  enemies: EnemySimState[];
-  boss: BossSimState | null;
-  nextEnemyId: number;
-  pendingSpawns: PendingEnemySpawn[];
-  pickups: PickupDropSimState[];
-  nextPickupId: number;
-  encounter: RoomEncounterState;
-  attackTokens: Set<string>;
-  maxAttackTokens: number;
-  knockbackTrackers: KnockbackTracker[];
-  weaponPickups: RoomWeaponPickupState[];
-  destructibles: DestructibleSimState[];
-  hazards: HazardSimState[];
-  projectiles: ProjectileSimState[];
-  nextProjectileId: number;
-  nextAttackInstanceId: number;
-  hitLog: HitLogEntry[];
-  nextHitId: number;
-  eventLog: DefenseEventLogEntry[];
-  nextEventId: number;
-  dpsSamples: { timeSec: number; amount: number }[];
-  weaponDps: Record<string, WeaponDpsBucket>;
-  currentDps: number;
-  peakDps: number;
-  lastHitDamage: number;
-  totalDamageDealt: number;
-  runKills: number;
-  runDamageTaken: number;
-  runParries: number;
-}
-
-export interface SimInputFrame {
-  moveX: number;
-  moveZ: number;
-  aimAngle: number;
-  attackJustPressed: boolean;
-  attackHeld: boolean;
-  guardJustPressed: boolean;
-  guardHeld: boolean;
-  dashJustPressed: boolean;
-  skillQJustPressed?: boolean;
-  skillEJustPressed?: boolean;
-  swapJustPressed?: boolean;
-  interactJustPressed?: boolean;
-}
-
-export interface SwingTriggerEvent {
-  weaponId: string;
-  archetype: string;
-  stepIndex: number;
-  stepName: string;
-  isFinisher: boolean;
-  knockback: number;
-  range: number;
-  arcDegrees: number;
-  aoeRadius?: number;
-  angle: number;
-  x: number;
-  z: number;
-}
-
-export interface HitDealtEvent {
-  weaponId: string;
-  targetId: string;
-  targetName: string;
-  weightClass: WeightClass;
-  stepIndex: number;
-  stepName: string;
-  x: number;
-  z: number;
-  damage: number;
-  isCrit: boolean;
-  isCounter: boolean;
-  hitstopMs: number;
-  knockback: number;
-  shakeTrauma: number;
-  fovPunchDeg: number;
-  dirX: number;
-  dirZ: number;
-  killed: boolean;
-}
-
-export interface PlayerDefenseEvent {
-  outcome: DefenseOutcome;
-  attackerId: string;
-  x: number;
-  z: number;
-  damageTaken: number;
-  dirX: number;
-  dirZ: number;
-}
-
-export interface SkillTriggerEvent {
-  characterId: string;
-  slot: 'Q' | 'E';
-  skillId: string;
-  x: number;
-  z: number;
-  angle: number;
-  radius?: number;
-}
-
-export interface HazardHitEvent {
-  hazardId: string;
-  kind: string;
-  x: number;
-  z: number;
-  damage: number;
-  dirX: number;
-  dirZ: number;
-  respawnedFromPit: boolean;
-}
-
-export interface DestructibleHitEvent {
-  id: string;
-  x: number;
-  z: number;
-  damage: number;
-  broken: boolean;
-}
-
-export interface SimStepResult {
-  swingStarted: SwingTriggerEvent | null;
-  strikeHitWindowOpened: SwingTriggerEvent | null;
-  dashStarted: {
-    x: number;
-    z: number;
-    angle: number;
-    mechanic: string;
-    mode: DashDirMode;
-  } | null;
-  afterimageSpawned: { x: number; z: number; facingAngle: number; colorHex: number } | null;
-  steppedFoot: boolean;
-  hitsDealt: HitDealtEvent[];
-  defenseEvent: PlayerDefenseEvent | null;
-  telegraphStarted: { id: string; x: number; z: number; range: number } | null;
-  dummyRespawned: { id: string; x: number; z: number } | null;
-  weaponSwapped: { activeWeaponId: string; activeSlotIndex: 0 | 1 } | null;
-  weaponPickedUp: { weaponId: string; openedCompare: boolean } | null;
-  skillTriggered: SkillTriggerEvent | null;
-  projectileSpawned: { id: number; x: number; z: number; angle: number; color: string } | null;
-  enemySpawned: { id: string; archetypeId: EnemyArchetypeId; x: number; z: number }[];
-  spawnPoofStarted: { x: number; z: number }[];
-  shieldBlockedHits: { enemyId: string; x: number; z: number }[];
-  explosionsDetonated: { x: number; z: number; radius: number }[];
-  pickupsCollected: { kind: PickupKind; x: number; z: number }[];
-  waveStarted: { waveNumber: number; totalWaves: number } | null;
-  roomCleared: boolean;
-  gateStateChanged: { locked: boolean } | null;
-  hazardHits: HazardHitEvent[];
-  destructibleHits: DestructibleHitEvent[];
-  bossPhaseChanged: number | null;
-  bossBreakTriggered: boolean;
-  bossDeathStarted: boolean;
-  bossDefeated: boolean;
-  armorBroke: boolean;
-  playerDied: boolean;
-}
-
-export const INPUT_BUFFER_SEC = 0.12;
-export const DASH_INPUT_BUFFER_SEC = 0.06;
-export const COMBO_CHAIN_WINDOW_SEC = 0.45;
-export const SWAP_ANIM_DURATION_SEC = 0.12;
-export const DUMMY_KO_RESPAWN_SEC = 1.5;
+export {
+  COMBO_CHAIN_WINDOW_SEC,
+  DASH_INPUT_BUFFER_SEC,
+  DUMMY_KO_RESPAWN_SEC,
+  INPUT_BUFFER_SEC,
+  MAX_BOSS_DAMAGE_MULT,
+  SWAP_ANIM_DURATION_SEC,
+};
+export * from '../sim/types/player';
+export * from '../sim/types/boss';
+export * from '../sim/types/dummy';
+export * from '../sim/types/hazard';
+export * from '../sim/types/events';
+export * from '../sim/types/world';
 
 export function getActiveWeaponId(player: PlayerSimState): string {
   return player.weaponSlots[player.activeSlotIndex] ?? 'bare_hands';
@@ -923,14 +522,6 @@ export function createSimulationWorld(
     queueEnemyWave(world, room, waves[0], rng);
   }
   return world;
-}
-
-export interface SwitchRoomOptions {
-  preserveVitals?: boolean;
-  spawnOverride?: { x: number; z: number; facingAngle: number };
-  alreadyCleared?: boolean;
-  spawnDelaySec?: number;
-  brokenObstacleIds?: readonly string[];
 }
 
 /**
@@ -1428,8 +1019,6 @@ function applyHitToDummy(params: {
     killed,
   });
 }
-
-export const MAX_BOSS_DAMAGE_MULT = 2.0;
 
 /**
  * Resolves all damage multipliers on bosses in explicit order and caps the combined multiplier at 2.0x.
