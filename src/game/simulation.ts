@@ -1,11 +1,9 @@
 import { clamp, damp, dampAngle, wrapAngle } from '../core/math';
-import { BIOMES, BIOME_PACKS } from '../data/biomes';
 import { BOSSES, type BossAttackSpec } from '../data/bosses';
 import { CHARACTERS, DEFAULT_CHARACTER_ID } from '../data/characters';
 import { TRAINING_DUMMIES, type DummyDefinition } from '../data/dummies';
 import {
   COMBAT_ARENA_WAVES,
-  CRYPT_COMBAT_WAVES,
   ENEMIES,
   type EnemyArchetypeId,
 } from '../data/enemies';
@@ -49,33 +47,32 @@ import {
   SWAP_ANIM_DURATION_SEC,
 } from '../sim/constants';
 import type {
-  BossAIState,
-  BossBeat,
-  BossHitLogEntry,
-  BossOrbiterState,
   BossSimState,
-  DestructibleHitEvent,
-  DestructibleSimState,
-  DummyAIState,
   DummySimState,
-  HazardHitEvent,
-  HazardSimState,
-  HitDealtEvent,
-  PendingWeaponPickup,
-  PlayerActionState,
-  PlayerDefenseEvent,
   PlayerSimState,
-  ProjectileSimState,
-  RoomWeaponPickupState,
   SimInputFrame,
   SimStepResult,
   SimulationWorld,
-  SkillTriggerEvent,
   SwingTriggerEvent,
   SwitchRoomOptions,
-  WeaponDpsBucket,
-  AttackPhase,
 } from '../sim/types';
+import {
+  buildDestructiblesFromRoom,
+  buildHazardsFromRoom,
+  getBossIdForRoom,
+  getWavesForRoom,
+  resolveRoomBoundsAndStatic,
+} from '../sim/systems/roomBounds';
+import { applyDamageToPlayer, recordWeaponDpsSample } from '../sim/systems/damage';
+import {
+  getActiveWeaponId,
+  resolveWeaponCompare,
+  stepWeaponInteractions,
+  tryPickupWeapon,
+  trySwapWeaponSlot,
+} from '../sim/systems/weapons';
+import { applyHitToDestructible, stepDestructibles } from '../sim/systems/destructibles';
+import { spawnProjectileFromActor, spawnProjectileFromPlayer } from '../sim/systems/projectileSpawn';
 
 export {
   COMBO_CHAIN_WINDOW_SEC,
@@ -91,10 +88,13 @@ export * from '../sim/types/dummy';
 export * from '../sim/types/hazard';
 export * from '../sim/types/events';
 export * from '../sim/types/world';
-
-export function getActiveWeaponId(player: PlayerSimState): string {
-  return player.weaponSlots[player.activeSlotIndex] ?? 'bare_hands';
-}
+export { applyDamageToPlayer } from '../sim/systems/damage';
+export {
+  getActiveWeaponId,
+  resolveWeaponCompare,
+  tryPickupWeapon,
+  trySwapWeaponSlot,
+} from '../sim/systems/weapons';
 
 export function createPlayerSimState(
   room: RoomTemplate,
@@ -279,65 +279,6 @@ export function spawnDebugWave(
   return { poofs, lockedChanged: !wasLocked };
 }
 
-function buildDestructiblesFromRoom(
-  room: RoomTemplate,
-  brokenIds: readonly string[] = []
-): DestructibleSimState[] {
-  const brokenSet = new Set(brokenIds);
-  const out: DestructibleSimState[] = [];
-  for (const obs of room.obstacles) {
-    if (!obs.destructible) continue;
-    const maxHp = obs.hp ?? 30;
-    const isBroken = brokenSet.has(obs.id);
-    out.push({
-      id: obs.id,
-      kind:
-        obs.kind === 'pillar'
-          ? 'pillar'
-          : obs.kind === 'grave_mound'
-          ? 'grave_mound'
-          : 'crate_cluster',
-      x: obs.x,
-      z: obs.z,
-      radius: obs.radius,
-      hp: isBroken ? 0 : maxHp,
-      maxHp,
-      broken: isBroken,
-      hitFlashTimer: 0,
-      spawnTimer: obs.kind === 'grave_mound' ? 2.5 : undefined,
-    });
-  }
-  return out;
-}
-
-function buildHazardsFromRoom(room: RoomTemplate): HazardSimState[] {
-  return (room.hazards ?? []).map((h, i) => ({
-    id: h.id,
-    kind: h.kind,
-    x: h.x,
-    z: h.z,
-    radius: h.radius,
-    phase:
-      h.kind === 'thorn_vines' ||
-      h.kind === 'spike_floor' ||
-      h.kind === 'collapsing_tile' ||
-      h.kind === 'geyser' ||
-      h.kind === 'rolling_boulder' ||
-      h.kind === 'crumbling_bridge'
-        ? 'dormant'
-        : 'active',
-    timer:
-      h.kind === 'thorn_vines' ||
-      h.kind === 'spike_floor' ||
-      h.kind === 'geyser' ||
-      h.kind === 'rolling_boulder'
-        ? 1.2 + (i % 3) * 0.45
-        : 0,
-    originX: h.x,
-    originZ: h.z,
-  }));
-}
-
 export function createBossSimState(defId = 'bramble_warden'): BossSimState {
   const def = BOSSES[defId] ?? BOSSES.bramble_warden;
   return {
@@ -462,14 +403,6 @@ export function killBossDebug(world: SimulationWorld): void {
   boss.invulnerable = true;
   boss.beat = 'none';
   boss.telegraphZones = [];
-}
-
-function getWavesForRoom(room: RoomTemplate) {
-  return room.biomeId === 'crypt_catacombs' ? CRYPT_COMBAT_WAVES : COMBAT_ARENA_WAVES;
-}
-
-function getBossIdForRoom(room: RoomTemplate): string {
-  return BIOME_PACKS[room.biomeId]?.bossId ?? BIOMES[room.biomeId]?.bossId ?? 'bramble_warden';
 }
 
 export function createSimulationWorld(
@@ -609,102 +542,6 @@ export function swapPlayerCharacter(world: SimulationWorld, characterId: string)
   p.dashCooldownTimer = 0;
 }
 
-/**
- * Swaps between weapon slot 0 and slot 1 (120ms swap animation).
- * Cancels attack recovery/follow_through, NEVER attack windup or strike.
- */
-export function trySwapWeaponSlot(player: PlayerSimState): boolean {
-  if (player.attackPhase === 'windup' || player.attackPhase === 'strike') {
-    return false;
-  }
-  if (player.dashTimer > 0) return false;
-
-  if (player.attackPhase === 'recovery' || player.attackPhase === 'follow_through') {
-    player.attackPhase = 'none';
-    player.hasKnockbackFinisher = false;
-  }
-
-  player.activeSlotIndex = player.activeSlotIndex === 0 ? 1 : 0;
-  player.weaponId = getActiveWeaponId(player);
-  player.comboStep = 0;
-  player.comboChainWindow = 0;
-  player.chargeTimer = 0;
-  player.swapTimer = SWAP_ANIM_DURATION_SEC;
-  player.state = 'swap';
-  return true;
-}
-
-/**
- * Picks up a weapon into one of the 2 max slots, or opens the compare card if both slots are full.
- * Bare hands ('bare_hands') is the permanent base state and can never occupy a slot or be dropped.
- */
-export function tryPickupWeapon(
-  world: SimulationWorld,
-  pickupId: string,
-  weaponId: string
-): { equipped: boolean; openedCompare: boolean } {
-  if (weaponId === 'bare_hands' || !WEAPONS[weaponId]) {
-    return { equipped: false, openedCompare: false };
-  }
-  const p = world.player;
-  const slots = p.weaponSlots;
-
-  // Empty active slot -> fill active slot
-  if (slots[p.activeSlotIndex] === null) {
-    slots[p.activeSlotIndex] = weaponId;
-    p.weaponId = getActiveWeaponId(p);
-    p.comboStep = 0;
-    p.swapTimer = SWAP_ANIM_DURATION_SEC;
-    world.weaponPickups = world.weaponPickups.filter((pk) => pk.id !== pickupId);
-    return { equipped: true, openedCompare: false };
-  }
-
-  // Other slot empty -> fill other slot and switch to it
-  const otherIdx: 0 | 1 = p.activeSlotIndex === 0 ? 1 : 0;
-  if (slots[otherIdx] === null) {
-    slots[otherIdx] = weaponId;
-    p.activeSlotIndex = otherIdx;
-    p.weaponId = getActiveWeaponId(p);
-    p.comboStep = 0;
-    p.swapTimer = SWAP_ANIM_DURATION_SEC;
-    world.weaponPickups = world.weaponPickups.filter((pk) => pk.id !== pickupId);
-    return { equipped: true, openedCompare: false };
-  }
-
-  // Both slots full -> open compare modal
-  p.pendingWeaponPickup = { pickupId, weaponId };
-  return { equipped: false, openedCompare: true };
-}
-
-export function resolveWeaponCompare(
-  world: SimulationWorld,
-  replaceActiveSlot: boolean
-): boolean {
-  const p = world.player;
-  const pending = p.pendingWeaponPickup;
-  if (!pending) return false;
-  p.pendingWeaponPickup = null;
-
-  if (!replaceActiveSlot) {
-    return false;
-  }
-
-  const oldWeaponId = p.weaponSlots[p.activeSlotIndex];
-  p.weaponSlots[p.activeSlotIndex] = pending.weaponId;
-  p.weaponId = getActiveWeaponId(p);
-  p.comboStep = 0;
-  p.swapTimer = SWAP_ANIM_DURATION_SEC;
-
-  // Put displaced weapon onto the pedestal so nothing vanishes
-  const rack = world.weaponPickups.find((pk) => pk.id === pending.pickupId);
-  if (rack && oldWeaponId && oldWeaponId !== 'bare_hands') {
-    rack.weaponId = oldWeaponId;
-  } else if (rack) {
-    world.weaponPickups = world.weaponPickups.filter((pk) => pk.id !== pending.pickupId);
-  }
-  return true;
-}
-
 function getEffectiveStepDurations(
   player: PlayerSimState,
   stepData: ComboStepData,
@@ -759,78 +596,6 @@ function beginComboStep(
   };
 }
 
-function resolveRoomBoundsAndStatic(
-  entity: { x: number; z: number; radius: number },
-  room: RoomTemplate,
-  destructibles?: readonly DestructibleSimState[]
-): void {
-  const margin = entity.radius + 0.35;
-  const maxX = room.halfWidth - margin;
-  const maxZ = room.halfDepth - margin;
-  entity.x = clamp(entity.x, -maxX, maxX);
-  entity.z = clamp(entity.z, -maxZ, maxZ);
-
-  for (let i = 0; i < room.obstacles.length; i++) {
-    const obs = room.obstacles[i];
-    if (obs.destructible && destructibles) {
-      const ds = destructibles.find((d) => d.id === obs.id);
-      if (ds && ds.broken) continue;
-    }
-    const dx = entity.x - obs.x;
-    const dz = entity.z - obs.z;
-    const minDist = entity.radius + obs.radius;
-    const distSq = dx * dx + dz * dz;
-    if (distSq < minDist * minDist) {
-      const dist = Math.sqrt(distSq);
-      if (dist > 0.0001) {
-        const push = (minDist - dist) / dist;
-        entity.x += dx * push;
-        entity.z += dz * push;
-      } else {
-        entity.z += minDist;
-      }
-    }
-  }
-
-  entity.x = clamp(entity.x, -maxX, maxX);
-  entity.z = clamp(entity.z, -maxZ, maxZ);
-}
-
-function applyHitToDestructible(
-  world: SimulationWorld,
-  dest: DestructibleSimState,
-  damage: number,
-  rng: () => number,
-  result: SimStepResult
-): void {
-  if (dest.broken) return;
-  dest.hp = Math.max(0, dest.hp - damage);
-  dest.hitFlashTimer = 0.12;
-  const broken = dest.hp <= 0;
-  if (broken) {
-    dest.broken = true;
-    const roll = rng();
-    const kind: PickupKind = roll < 0.55 ? 'coin' : roll < 0.85 ? 'energy_orb' : 'heal_orb';
-    world.pickups.push({
-      id: `drop_${world.nextPickupId++}`,
-      kind,
-      x: dest.x,
-      z: dest.z,
-      vx: (rng() - 0.5) * 3.0,
-      vz: (rng() - 0.5) * 3.0,
-      ageSec: 0,
-      magnetized: false,
-    });
-  }
-  result.destructibleHits.push({
-    id: dest.id,
-    x: dest.x,
-    z: dest.z,
-    damage,
-    broken,
-  });
-}
-
 function resolveDummySeparation(player: PlayerSimState, dummies: DummySimState[]): void {
   for (let i = 0; i < dummies.length; i++) {
     const d = dummies[i];
@@ -866,24 +631,6 @@ function resolveDummySeparation(player: PlayerSimState, dummies: DummySimState[]
       }
     }
   }
-}
-
-function recordWeaponDpsSample(
-  world: SimulationWorld,
-  weaponId: string,
-  amount: number
-): void {
-  world.totalDamageDealt += amount;
-  world.lastHitDamage = amount;
-  world.dpsSamples.push({ timeSec: world.simTimeSec, amount });
-
-  let bucket = world.weaponDps[weaponId];
-  if (!bucket) {
-    bucket = { weaponId, totalDamage: 0, samples: [], dps: 0 };
-    world.weaponDps[weaponId] = bucket;
-  }
-  bucket.totalDamage += amount;
-  bucket.samples.push({ timeSec: world.simTimeSec, amount });
 }
 
 function applyHitToDummy(params: {
@@ -1250,43 +997,6 @@ function applyHitToBoss(params: {
   }
 }
 
-export function applyDamageToPlayer(
-  world: SimulationWorld,
-  rawDmg: number,
-  room: RoomTemplate,
-  result: SimStepResult
-): void {
-  const player = world.player;
-  const dmg = Math.max(1, Math.round(rawDmg));
-  player.timeSinceLastDamageSec = 0;
-  player.armorRegenAccumSec = 0;
-  player.armorRegenActive = false;
-  world.runDamageTaken += dmg;
-
-  const prevArmor = player.armor;
-  let rem = dmg;
-  if (player.armor > 0) {
-    const absorbed = Math.min(player.armor, rem);
-    player.armor -= absorbed;
-    rem -= absorbed;
-    if (prevArmor > 0 && player.armor === 0) {
-      player.armorBreakFlashTimer = 0.28;
-      result.armorBroke = true;
-    }
-  }
-  if (rem > 0) {
-    player.hp = Math.max(0, player.hp - rem);
-    if (player.hp === 0) {
-      if (room.isCombatRoom || room.isBossArena || world.boss) {
-        result.playerDied = true;
-      } else {
-        player.hp = player.maxHp;
-        player.armor = player.maxArmor;
-      }
-    }
-  }
-}
-
 function applyHitToEnemy(params: {
   world: SimulationWorld;
   enemy: EnemySimState;
@@ -1481,114 +1191,6 @@ function applyHitToEnemy(params: {
   });
 }
 
-function spawnProjectileFromActor(
-  world: SimulationWorld,
-  params: {
-    team: 'player' | 'enemy';
-    ownerEnemyId?: string;
-    originX: number;
-    originZ: number;
-    weaponId: string;
-    stepIndex: number;
-    stepName: string;
-    angle: number;
-    speed: number;
-    radius: number;
-    lifetimeSec: number;
-    baseDamage: number;
-    damageMultiplier: number;
-    knockback: number;
-    hitstopTier: HitstopTier;
-    critChance: number;
-    isCounter: boolean;
-    color: string;
-    trailColor: string;
-  },
-  result: SimStepResult
-): void {
-  const spawnX = params.originX + Math.cos(params.angle) * 0.65;
-  const spawnZ = params.originZ + Math.sin(params.angle) * 0.65;
-  const proj: ProjectileSimState = {
-    id: world.nextProjectileId++,
-    attackInstanceId: world.nextAttackInstanceId++,
-    active: true,
-    team: params.team,
-    ownerEnemyId: params.ownerEnemyId,
-    sourceWeaponId: params.weaponId,
-    stepIndex: params.stepIndex,
-    stepName: params.stepName,
-    x: spawnX,
-    z: spawnZ,
-    prevX: spawnX,
-    prevZ: spawnZ,
-    vx: Math.cos(params.angle) * params.speed,
-    vz: Math.sin(params.angle) * params.speed,
-    radius: params.radius,
-    lifeRemaining: params.lifetimeSec,
-    baseDamage: params.baseDamage,
-    damageMultiplier: params.damageMultiplier,
-    knockback: params.knockback,
-    hitstopTier: params.hitstopTier,
-    critChance: params.critChance,
-    isCounter: params.isCounter,
-    color: params.color,
-    trailColor: params.trailColor,
-  };
-  world.projectiles.push(proj);
-  result.projectileSpawned = {
-    id: proj.id,
-    x: spawnX,
-    z: spawnZ,
-    angle: params.angle,
-    color: params.color,
-  };
-}
-
-function spawnProjectileFromPlayer(
-  world: SimulationWorld,
-  weaponId: string,
-  stepIndex: number,
-  stepName: string,
-  angle: number,
-  speed: number,
-  radius: number,
-  lifetimeSec: number,
-  baseDamage: number,
-  damageMultiplier: number,
-  knockback: number,
-  hitstopTier: HitstopTier,
-  critChance: number,
-  isCounter: boolean,
-  color: string,
-  trailColor: string,
-  result: SimStepResult
-): void {
-  spawnProjectileFromActor(
-    world,
-    {
-      team: 'player',
-      originX: world.player.x,
-      originZ: world.player.z,
-      weaponId,
-      stepIndex,
-      stepName,
-      angle,
-      speed,
-      radius,
-      lifetimeSec,
-      baseDamage,
-      damageMultiplier,
-      knockback,
-      hitstopTier,
-      critChance,
-      isCounter,
-      color,
-      trailColor,
-    },
-    result
-  );
-}
-
 export function stepWorldSimulation(
   world: SimulationWorld,
   input: SimInputFrame,
@@ -1677,37 +1279,7 @@ export function stepWorldSimulation(
     player.armorRegenAccumSec = 0;
   }
 
-  // Handle Weapon Pickup (R)
-  if (input.interactJustPressed && !player.pendingWeaponPickup && player.dashTimer <= 0) {
-    let bestPickup: RoomWeaponPickupState | null = null;
-    let bestDist = 2.0;
-    for (const pk of world.weaponPickups) {
-      const d = Math.hypot(pk.x - player.x, pk.z - player.z);
-      if (d <= bestDist) {
-        bestDist = d;
-        bestPickup = pk;
-      }
-    }
-    if (bestPickup) {
-      const pickRes = tryPickupWeapon(world, bestPickup.id, bestPickup.weaponId);
-      if (pickRes.equipped || pickRes.openedCompare) {
-        result.weaponPickedUp = {
-          weaponId: bestPickup.weaponId,
-          openedCompare: pickRes.openedCompare,
-        };
-      }
-    }
-  }
-
-  // Handle Tab weapon swap (120ms animation, cancels recovery, not windup/strike)
-  if (input.swapJustPressed) {
-    if (trySwapWeaponSlot(player)) {
-      result.weaponSwapped = {
-        activeWeaponId: player.weaponId,
-        activeSlotIndex: player.activeSlotIndex,
-      };
-    }
-  }
+  stepWeaponInteractions(world, input, result);
 
   if (player.swapTimer > 0) {
     player.swapTimer = Math.max(0, player.swapTimer - dt);
@@ -4247,44 +3819,7 @@ export function stepWorldSimulation(
   }
 
   // --- HAZARDS & DESTRUCTIBLES UPDATE ---
-  const activeGraveCombat =
-    world.encounter.locked &&
-    (room.isCombatRoom ||
-      (world.boss !== null && world.boss.state !== 'dead' && world.boss.state !== 'intro'));
-  for (const ds of world.destructibles) {
-    if (ds.hitFlashTimer > 0) ds.hitFlashTimer = Math.max(0, ds.hitFlashTimer - dt);
-    if (
-      ds.kind === 'grave_mound' &&
-      !ds.broken &&
-      activeGraveCombat &&
-      world.enemies.length < 7
-    ) {
-      ds.spawnTimer = (ds.spawnTimer ?? 2.5) - dt;
-      if (ds.spawnTimer <= 0) {
-        ds.spawnTimer = 7.5;
-        const ang = Math.atan2(player.z - ds.z, player.x - ds.x);
-        const sx = ds.x + Math.cos(ang) * (ds.radius + 0.9);
-        const sz = ds.z + Math.sin(ang) * (ds.radius + 0.9);
-        const gruntId = ENEMIES.skeleton_grunt ? 'skeleton_grunt' : 'moss_rusher';
-        const spawned = createEnemyFromArchetype(
-          `enemy_${world.nextEnemyId++}`,
-          gruntId,
-          sx,
-          sz,
-          player.x,
-          player.z,
-          ds.id
-        );
-        world.enemies.push(spawned);
-        result.enemySpawned.push({
-          id: spawned.id,
-          archetypeId: spawned.archetypeId,
-          x: spawned.x,
-          z: spawned.z,
-        });
-      }
-    }
-  }
+  stepDestructibles(world, room, dt, result);
 
   player.inBogSlow = false;
   if (player.hazardDotTimer > 0) {
